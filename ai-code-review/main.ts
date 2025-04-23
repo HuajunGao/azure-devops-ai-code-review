@@ -36,7 +36,7 @@ export class Main {
         const client = new AzureOpenAI({
             endpoint: endpointUrl,
             apiKey: apiKey,
-            apiVersion: apiVersion
+            apiVersion: apiVersion,
         });
         
         this._repository = new Repository();
