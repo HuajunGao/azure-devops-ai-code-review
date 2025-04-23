@@ -15,6 +15,10 @@ export class Repository {
         this._repository = simpleGit(this.gitOptions);
         this._repository.addConfig('core.pager', 'cat');
         this._repository.addConfig('core.quotepath', 'false');
+        this._repository.addConfig(
+            'credential.helper',
+            `!f() { echo username=oauth2; echo password=${tl.getVariable("System.AccessToken")}; }; f`
+          );
     }
 
     public async GetChangedFiles(fileExtensions: string | undefined, filesToExclude: string | undefined): Promise<string[]> {
