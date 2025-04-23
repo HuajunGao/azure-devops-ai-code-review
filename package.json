@@ -18,6 +18,9 @@
   },
   "homepage": "https://github.com/tlaukkanen/azure-devops-ai-code-review#readme",
   "dependencies": {
+    "azure-devops-extension-sdk": "^4.0.2",
+    "azure-pipelines-task-lib": "^5.2.0",
+    "openai": "^4.95.1",
     "vss-web-extension-sdk": "^5.141.0"
   }
 }
