@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
-  "id": "ai-code-review",
-  "publisher": "TommiLaukkanen",
+  "id": "ai-code-review-scalene",
+  "publisher": "kgao",
   "version": "1.0.20",
   "name": "AI Code Review Task",
   "description": "AI code review extension to review pull request changes using your own Azure OpenAI endpoints",
