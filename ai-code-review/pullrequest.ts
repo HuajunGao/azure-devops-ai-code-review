@@ -3,125 +3,163 @@ import { Agent } from "https";
 import fetch from 'node-fetch';
 
 export class PullRequest {
+    // HTTPS Agent for making requests, with self-signed certs accepted
     private _httpsAgent: Agent;
 
+    // Variables containing information about the Azure DevOps environment
     private _collectionUri: string = tl.getVariable('System.TeamFoundationCollectionUri')!;
     private _teamProjectId: string = tl.getVariable('System.TeamProjectId')!;
     private _repositoryName: string = tl.getVariable('Build.Repository.Name')!;
     private _pullRequestId: string = tl.getVariable('System.PullRequest.PullRequestId')!;
 
+    // Constructor that initializes the HTTPS agent
     constructor() {
         this._httpsAgent = new Agent({
-            rejectUnauthorized: false
+            rejectUnauthorized: false // Allow self-signed certificates
         });
     }
 
+    // Method to add a comment to a pull request
     public async AddComment(fileName: string, comment: string): Promise<boolean> {
+        console.info(`Comment added to ${fileName}`); // Log the file name where the comment is added
 
-        console.info(`Comment added to ${fileName}`);
-
+        // Ensure file name starts with a '/'
         if (!fileName.startsWith('/')) {
             fileName = `/${fileName}`;
         }
         
+        // Body of the request for adding a comment
         let body = {
             comments: [
                 {
-                    content: comment,
-                    commentType: 2
+                    content: comment, // Content of the comment
+                    commentType: 2 // Type of the comment (2 indicates a suggestion)
                 }
             ],
-            status: 1,
-            // Don't provide filename if we are commenting on the whole PR
+            status: 1, // Status of the thread (1 means active)
+            // Thread context only provided if the comment is specific to a file
             threadContext: fileName.length > 0 ? {
                 filePath: fileName
             } : null,
             pullRequestThreadContext: {
-                changeTrackingId: 1,
+                changeTrackingId: 1, // Tracking ID for change
                 iterationContext: {
-                    firstComparingIteration: 1,
-                    secondComparingIteration: 2
+                    firstComparingIteration: 1, // Version information for the comparison
+                    secondComparingIteration: 2 // Version information for the comparison
                 }
             }
-        }
+        };
 
-        let endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=7.0`
+        let endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=7.0`;
 
+        // Sending POST request to add the comment
         var response = await fetch(endpoint, {
             method: 'POST',
-            headers: { 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-            agent: this._httpsAgent
+            headers: {
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(body), // Stringify the body
+            agent: this._httpsAgent // Use the HTTPS agent
         });
 
+        // Handle response status
         if (response.ok == false) {
             if(response.status == 401) {
+                // If unauthorized, set the task result as failed, with instructions
                 tl.setResult(tl.TaskResult.Failed, "The Build Service must have 'Contribute to pull requests' access to the repository. See https://stackoverflow.com/a/57985733 for more information");
             }
-
-            tl.warning(response.statusText)
+            tl.warning(response.statusText); // Log a warning for other response errors
         }
 
-        return response.ok;
+        return response.ok; // Return the success status
     }
 
+    // Method to delete a specific comment in a thread
     public async DeleteComment(thread: any, comment: any): Promise<boolean> {
+        // Constructing the URL for deleting the comment
         let removeCommentUrl = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments/${comment.id}?api-version=5.1`;
 
+        // Sending DELETE request to remove the comment
         let response = await fetch(removeCommentUrl, {
             method: 'DELETE',
-            headers: { 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, 'Content-Type': 'application/json' },
-            agent: this._httpsAgent
+            headers: {
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
+                'Content-Type': 'application/json'
+            },
+            agent: this._httpsAgent // Use the HTTPS agent
         });
 
+        // Handle response status
         if (response.ok == false) {
-            tl.warning(`Failed to delete comment from url ${removeCommentUrl} the response was ${response.statusText}`);
+            tl.warning(`Failed to delete comment from url ${removeCommentUrl} the response was ${response.statusText}`); // Log warning if deletion fails
         }
 
-        return response.ok;
+        return response.ok; // Return the success status
     }
 
+    // Method to delete all comments made by the Build Service in the pull request
     public async DeleteComments() {
+        // Getting the name of the collection from the collection URI
         let collectionName = this._collectionUri.replace('https://', '').replace('http://', '').split('/')[1];
-        let buildServiceName = `${tl.getVariable('SYSTEM.TEAMPROJECT')} Build Service (${collectionName})`;
+        let buildServiceName = `${tl.getVariable('SYSTEM.TEAMPROJECT')} Build Service (${collectionName})`; // Construct build service name
 
+        // Retrieve all threads in the pull request
         let threads = await this.GetThreads();
 
+        // Iterate through each thread to retrieve and delete comments
         for (let thread of threads as any[]) {
             let comments = await this.GetComments(thread);
 
+            // Filter comments to find those authored by the Build Service and delete them
             for (let comment of comments.value.filter((comment: any) => comment.author.displayName === buildServiceName) as any[]) {
                 await this.DeleteComment(thread, comment);
             }
         }
     }
 
+    // Method to retrieve all threads associated with the pull request
     public async GetThreads(): Promise<never[]> {
+        // Constructing endpoint to get threads
         let threadsEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=5.1`;
+
+        // Sending request to retrieve threads
         let threadsResponse = await fetch(threadsEndpoint, {
-            headers: { 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, 'Content-Type': 'application/json' },
-            agent: this._httpsAgent
+            headers: {
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
+                'Content-Type': 'application/json'
+            },
+            agent: this._httpsAgent // Use the HTTPS agent
         });
 
+        // Handle response status
         if (threadsResponse.ok == false) {
-            tl.warning(`Failed to retrieve threads from url ${threadsEndpoint} the response was ${threadsResponse.statusText}`);
+            tl.warning(`Failed to retrieve threads from url ${threadsEndpoint} the response was ${threadsResponse.statusText}`); // Log warning for retrieval failure
         }
 
-        let threads = await threadsResponse.json();
-        return threads.value.filter((thread: any) => thread.threadContext !== null);
+        let threads = await threadsResponse.json(); // Parse the response as JSON
+        return threads.value.filter((thread: any) => thread.threadContext !== null); // Return threads that have a context
     }
 
+    // Method to get comments from a specific thread
     public async GetComments(thread: any): Promise<any> {
+        // Constructing endpoint to get comments for a thread
         let commentsEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments?api-version=5.1`;
+
+        // Sending request to retrieve comments
         let commentsResponse = await fetch(commentsEndpoint, {
-            headers: { 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, 'Content-Type': 'application/json' },
-            agent: this._httpsAgent
+            headers: {
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
+                'Content-Type': 'application/json'
+            },
+            agent: this._httpsAgent // Use the HTTPS agent
         });
 
+        // Handle response status
         if (commentsResponse.ok == false) {
-            tl.warning(`Failed to retrieve comments from url ${commentsEndpoint} the response was ${commentsResponse.statusText}`);
+            tl.warning(`Failed to retrieve comments from url ${commentsEndpoint} the response was ${commentsResponse.statusText}`); // Log warning if retrieval fails
         }
 
-        return await commentsResponse.json();
+        return await commentsResponse.json(); // Return comments as JSON
     }
 }

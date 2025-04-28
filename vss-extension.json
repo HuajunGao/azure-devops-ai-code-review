@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "ai-code-review-scalene",
-  "publisher": "kgao",
+  "publisher": "Scalene",
   "version": "1.0.25",
   "name": "AI Code Review Task",
   "description": "AI code review extension to review pull request changes using your own Azure OpenAI endpoints",
@@ -10,7 +10,7 @@
   "tags": ["ai", "openai", "gpt", "llm", "gpt4", "copilot", "code", "review", "chatgpt"],
   "repository": {
     "type": "git",
-    "uri": "https://github.com/tlaukkanen/azure-devops-ai-code-review"
+    "uri": "https://dev.azure.com/scalenegroup/Scalene%20Applications/_git/azure-devops-ai-code-review"
   },
   "icons": {
     "default": "images/icon-128x128.png"
@@ -53,7 +53,7 @@
   ],
   "links": {
     "repository": {
-      "uri": "https://github.com/tlaukkanen/azure-devops-ai-code-review"
+      "uri": "https://dev.azure.com/scalenegroup/Scalene%20Applications/_git/azure-devops-ai-code-review?path=/README.md"
     }
   },
   "screenshots": [

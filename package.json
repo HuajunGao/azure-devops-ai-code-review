@@ -8,7 +8,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/tlaukkanen/azure-devops-ai-code-review.git"
+    "url": "git+https://scalenegroup@dev.azure.com/scalenegroup/Scalene%20Applications/_git/azure-devops-ai-code-review"
   },
   "keywords": [],
   "author": "",
@@ -16,7 +16,7 @@
   "bugs": {
     "url": "https://github.com/tlaukkanen/azure-devops-ai-code-review/issues"
   },
-  "homepage": "https://github.com/tlaukkanen/azure-devops-ai-code-review#readme",
+  "homepage": "https://dev.azure.com/scalenegroup/Scalene%20Applications/_git/azure-devops-ai-code-review?path=/README.md",
   "dependencies": {
     "azure-devops-extension-sdk": "^4.0.2",
     "azure-pipelines-task-lib": "^5.2.0",
