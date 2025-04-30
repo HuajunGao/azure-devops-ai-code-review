@@ -102,7 +102,7 @@ export class PullRequest {
     public async DeleteComments() {
         // Getting the name of the collection from the collection URI
         let collectionName = this._collectionUri.replace('https://', '').replace('http://', '').split('/')[1];
-        let buildServiceName = `${tl.getVariable('SYSTEM.TEAMPROJECT')} Build Service (${collectionName})`; // Construct build service name
+        let buildServiceName = `${tl.getVariable('System.TeamProject')} Build Service (${collectionName})`; // Construct build service name
 
         // Retrieve all threads in the pull request
         let threads = await this.GetThreads();
