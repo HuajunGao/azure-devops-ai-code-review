@@ -36,6 +36,10 @@ export class Repository {
 
     private readonly _repository: SimpleGit; // The SimpleGit instance that provides methods for interacting with the Git repository
     constructor() {
+        const sourceRepoPath = tl.getInput('sourceRepoPath', false) ?? '.';
+        this.gitOptions = {
+            baseDir: sourceRepoPath,
+        };
         // Initialize the SimpleGit repository with the defined options
         this._repository = simpleGit(this.gitOptions);
         // Set the pager to 'cat' to simplify output during Git operations
@@ -70,7 +74,7 @@ export class Repository {
         // Filter out binary files by checking against the binaryExtensions list
         let filesToReview = files.filter(file => !binaryExtensions.includes(file.slice((file.lastIndexOf(".") - 1 >>> 0) + 2)));
 
-        if(fileExtensions) {
+        if (fileExtensions) {
             console.log(`File extensions specified: ${fileExtensions}`);
             // Include only files that match specified extensions
             let fileExtensionsToInclude = fileExtensions.trim().split(',');
@@ -79,7 +83,7 @@ export class Repository {
             console.log('No file extensions specified. All files will be reviewed.');
         }
 
-        if(filesToExclude) {
+        if (filesToExclude) {
             // Exclude any files that match the specified filenames
             let fileNamesToExclude = filesToExclude.trim().split(',');
             filesToReview = filesToReview.filter(file => !fileNamesToExclude.includes(file.split('/').pop()!.trim()));
@@ -97,7 +101,7 @@ export class Repository {
     public async GetDiff(fileName: string): Promise<string> {
         // Obtain the name of the target branch
         let targetBranch = this.GetTargetBranch();
-        
+
         // Get the diff of the specified file
         let diff = await this._repository.diff([targetBranch, '--', fileName]);
 
