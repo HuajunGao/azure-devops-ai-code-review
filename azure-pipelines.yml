@@ -4,6 +4,9 @@ trigger:
 pool:
   vmImage: 'ubuntu-latest'
 
+variables:
+  - group: 'Visual Studio Marketplace'
+
 steps:
 - task: NodeTool@0
   inputs:
@@ -39,5 +42,5 @@ steps:
   displayName: 'Publish VSIX package'
 
 - script: |
-    npx tfx-cli extension publish --token $(MarketplaceAccessToken) --publisher kgao --manifest vss-extension.json
+    npx tfx-cli extension publish --token $(MarketplaceAccessToken) --publisher $(Publisher) --manifest vss-extension.json
   displayName: Publish to Marketplace
