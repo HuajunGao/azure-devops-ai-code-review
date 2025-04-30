@@ -3,20 +3,27 @@ import { Agent } from "https";
 import fetch from 'node-fetch';
 
 export class PullRequest {
-    // HTTPS Agent for making requests, with self-signed certs accepted
     private _httpsAgent: Agent;
 
-    // Variables containing information about the Azure DevOps environment
-    private _collectionUri: string = tl.getVariable('System.TeamFoundationCollectionUri')!;
-    private _teamProjectId: string = tl.getVariable('System.TeamProjectId')!;
-    private _repositoryName: string = tl.getVariable('Build.Repository.Name')!;
-    private _pullRequestId: string = tl.getVariable('System.PullRequest.PullRequestId')!;
+    private _collectionUri: string;
+    private _teamProjectId: string;
+    private _repositoryName: string;
+    private _pullRequestId: string;
 
-    // Constructor that initializes the HTTPS agent
     constructor() {
-        this._httpsAgent = new Agent({
-            rejectUnauthorized: false // Allow self-signed certificates
-        });
+        this._httpsAgent = new Agent({ rejectUnauthorized: false });
+
+        this._collectionUri = tl.getVariable('System.TeamFoundationCollectionUri')!;
+        this._teamProjectId = tl.getVariable('System.TeamProjectId')!;
+        this._pullRequestId = tl.getVariable('System.PullRequest.PullRequestId')!;
+        this._repositoryName = this.resolveRepositoryName();
+    }
+
+    private resolveRepositoryName(): string {
+        const sourceUri = tl.getVariable('System.PullRequest.SourceRepositoryUri');
+        const fallback = tl.getVariable('Build.Repository.Name');
+        const match = sourceUri?.match(/_git\/([^\/]+)$/);
+        return match?.[1] || fallback!;
     }
 
     // Method to add a comment to a pull request
@@ -27,7 +34,7 @@ export class PullRequest {
         if (!fileName.startsWith('/')) {
             fileName = `/${fileName}`;
         }
-        
+
         // Body of the request for adding a comment
         let body = {
             comments: [
@@ -65,7 +72,7 @@ export class PullRequest {
 
         // Handle response status
         if (response.ok == false) {
-            if(response.status == 401) {
+            if (response.status == 401) {
                 // If unauthorized, set the task result as failed, with instructions
                 tl.setResult(tl.TaskResult.Failed, "The Build Service must have 'Contribute to pull requests' access to the repository. See https://stackoverflow.com/a/57985733 for more information");
             }
