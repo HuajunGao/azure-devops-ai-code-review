@@ -61,8 +61,8 @@ export class Main {
             filesToReview.length
         );
 
-        // Clear existing comments from the pull request
-        await this._pullRequest.DeleteComments();
+        // // Clear existing comments from the pull request
+        // await this._pullRequest.DeleteComments();
 
         // Set progress for the task
         tl.setProgress(0, 'Performing Code Review');
