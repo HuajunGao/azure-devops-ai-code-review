@@ -57,10 +57,10 @@ export class Main {
 
         try {
             // Keep track of the model used (on reviews and log)
-            const modelUsed = getDeploymentName(endpointUrl);
+            let modelUsed = getDeploymentName(endpointUrl);
             console.log("Deployment Name:", modelUsed);
         } catch (error) {
-            const modelUsed="";
+            let modelUsed="";
         }
 
         // Instantiate Repository and PullRequest objects
