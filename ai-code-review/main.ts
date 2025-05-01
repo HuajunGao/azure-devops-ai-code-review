@@ -60,10 +60,12 @@ export class Main {
         try {
             // Keep track of the model used (on reviews and log)
             let modelUsed = getDeploymentName(endpointUrl);
-            console.info("Deployment Name:", modelUsed);
+            
         } catch (error) {
-            let modelUsed = "Unknown";
+            let modelUsed = "Unknown";            
         }
+
+        console.info("Deployment Name:", modelUsed);
 
         // Instantiate Repository and PullRequest objects
         this._repository = new Repository();
