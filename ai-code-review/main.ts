@@ -62,7 +62,7 @@ export class Main {
             let modelUsed = getDeploymentName(endpointUrl);
             console.info("Deployment Name:", modelUsed);
         } catch (error) {
-
+            let modelUsed = "Unknown";
         }
 
         // Instantiate Repository and PullRequest objects
