@@ -35,6 +35,7 @@ export class Main {
         const maxTokens = parseInt(tl.getInput('maxTokens', false) ?? '16384'); // Maximum tokens
         const reviewWholeDiffAtOnce = tl.getBoolInput('reviewWholeDiffAtOnce', false); // Option to review the whole diff at once
         const addCostToComments = tl.getBoolInput('addCostToComments', false); // Option to include cost in comments
+        const overwriteComments = tl.getInput('overwriteComments', false)!;
 
         //Pull the Model Name from the URI
         function getDeploymentName(url: string): string {
@@ -55,14 +56,16 @@ export class Main {
             apiVersion: apiVersion,
         });
 
-        let modelUsed="";
+        let modelUsed = "";
         try {
             // Keep track of the model used (on reviews and log)
             let modelUsed = getDeploymentName(endpointUrl);
-            console.log("Deployment Name:", modelUsed);
-        } catch (error) {
             
+        } catch (error) {
+            let modelUsed = "Unknown";            
         }
+
+        console.info("Deployment Name:", modelUsed);
 
         // Instantiate Repository and PullRequest objects
         this._repository = new Repository();
@@ -82,8 +85,10 @@ export class Main {
             filesToReview.length
         );
 
-        // // Clear existing comments from the pull request - Uncomment if you want to 'replace' reviews
-        // await this._pullRequest.DeleteComments();
+        // Clear existing comments from the pull request
+        if (overwriteComments) {
+            await this._pullRequest.DeleteComments();
+        }
 
         // Set progress for the task
         tl.setProgress(0, 'Performing Code Review');
@@ -135,7 +140,8 @@ export class Main {
                 const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
                 const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
                 comment += `\n\n💰 _It cost $${totalCostString} to create this review_`;
-                comment += `\n\n💰 _Model used: $${modelUsed}_`;
+                comment += `\n\n🤖 _Model used: $${modelUsed}_`;
+                comment += `\n\n✅ _Extension version: 1.0.29_`;
             }
 
             // Add comment for the full diff review
@@ -154,7 +160,7 @@ export class Main {
             const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
 
             // Add ModelName
-            console.info(`💰 Model Used              : ${modelUsed} $`);
+            console.info(`🤖 Model Used              : ${modelUsed} $`);
 
             // Log cost analysis details
             console.info(`--- Cost Analysis ---`);
