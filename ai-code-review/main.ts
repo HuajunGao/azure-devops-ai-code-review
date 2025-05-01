@@ -43,6 +43,9 @@ export class Main {
             apiVersion: apiVersion,
         });
 
+        // Keep track of the model used (on reviews and log)
+        const modelUsed = client.deploymentName;
+
         // Instantiate Repository and PullRequest objects
         this._repository = new Repository();
         this._pullRequest = new PullRequest();
@@ -61,7 +64,7 @@ export class Main {
             filesToReview.length
         );
 
-        // // Clear existing comments from the pull request
+        // // Clear existing comments from the pull request - Uncomment if you want to 'replace' reviews
         // await this._pullRequest.DeleteComments();
 
         // Set progress for the task
@@ -114,6 +117,7 @@ export class Main {
                 const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
                 const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
                 comment += `\n\n💰 _It cost $${totalCostString} to create this review_`;
+                comment += `\n\n💰 _Model used: $${modelUsed}_`;
             }
 
             // Add comment for the full diff review
@@ -130,6 +134,9 @@ export class Main {
             const promptTokensCost = promptTokensTotal * (promptTokensPricePerMillionTokens / 1000000);
             const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
             const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
+            
+            // Add ModelName
+            console.info(`💰 Model Used              : ${modelUsed} $`);
 
             // Log cost analysis details
             console.info(`--- Cost Analysis ---`);
