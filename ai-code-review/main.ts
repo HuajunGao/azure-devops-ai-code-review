@@ -139,6 +139,7 @@ export class Main {
                 const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
                 comment += `\n\n💰 _It cost $${totalCostString} to create this review_`;
                 comment += `\n\n🤖 _Model used: $${modelUsed}_`;
+                comment += `\n\n✅ _Extension version: 1.0.29_`;
             }
 
             // Add comment for the full diff review
