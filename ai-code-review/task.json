@@ -5,11 +5,11 @@
     "friendlyName": "AI Code Review",
     "description": "Complete a Code Review using Azure OpenAI services",
     "category": "Utility",
-    "author": "Tommi Laukkanen",
+    "author": "Scalene AI Team",
     "version": {
         "Major": 1,
         "Minor": 0,
-        "Patch": 26
+        "Patch": 29
     },
     "instanceNameFormat": "AI Code Review $(message)",
     "inputs": [
