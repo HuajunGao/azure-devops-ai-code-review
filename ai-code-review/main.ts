@@ -36,6 +36,18 @@ export class Main {
         const reviewWholeDiffAtOnce = tl.getBoolInput('reviewWholeDiffAtOnce', false); // Option to review the whole diff at once
         const addCostToComments = tl.getBoolInput('addCostToComments', false); // Option to include cost in comments
 
+        //Pull the Model Name from the URI
+        function getDeploymentName(url: string): string {
+            const regex = /deployments\/([^\/]+)/;
+            const match = url.match(regex);
+            if (match && match[1]) {
+                return match[1];
+            } else {
+                throw new Error("Deployment name not found in the URL");
+            }
+        }
+
+
         // Initialize Azure OpenAI client
         const client = new AzureOpenAI({
             endpoint: endpointUrl,
@@ -43,8 +55,13 @@ export class Main {
             apiVersion: apiVersion,
         });
 
-        // Keep track of the model used (on reviews and log)
-        const modelUsed = client.deploymentName;
+        try {
+            // Keep track of the model used (on reviews and log)
+            let modelUsed = getDeploymentName(endpointUrl);
+            console.log("Deployment Name:", modelUsed);
+        } catch (error) {
+            let modelUsed="";
+        }
 
         // Instantiate Repository and PullRequest objects
         this._repository = new Repository();
@@ -134,7 +151,7 @@ export class Main {
             const promptTokensCost = promptTokensTotal * (promptTokensPricePerMillionTokens / 1000000);
             const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
             const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
-            
+
             // Add ModelName
             console.info(`💰 Model Used              : ${modelUsed} $`);
 
