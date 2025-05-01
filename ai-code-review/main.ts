@@ -24,6 +24,7 @@ export class Main {
         }
 
         // Retrieve necessary inputs for Azure OpenAI configuration
+        const extensionVersion = '1.0.30';
         const endpointUrl = tl.getInput('azureOpenAiDeploymentEndpointUrl', true)!;
         const apiKey = tl.getInput('azureOpenAiApiKey', true)!;
         const apiVersion = tl.getInput('azureOpenAiApiVersion', true)!;
@@ -59,10 +60,10 @@ export class Main {
         let modelUsed = "";
         try {
             // Keep track of the model used (on reviews and log)
-            let modelUsed = getDeploymentName(endpointUrl);
+            modelUsed = getDeploymentName(endpointUrl);
             
         } catch (error) {
-            let modelUsed = "Unknown";            
+            modelUsed = "Unknown";            
         }
 
         console.info("Deployment Name:", modelUsed);
@@ -140,8 +141,8 @@ export class Main {
                 const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
                 const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
                 comment += `\n\n💰 _It cost $${totalCostString} to create this review_`;
-                comment += `\n\n🤖 _Model used: $${modelUsed}_`;
-                comment += `\n\n✅ _Extension version: 1.0.29_`;
+                comment += `\n🤖 _Model used: ${modelUsed}_`;
+                comment += `\n✅ _Extension version: ${extensionVersion}_`;
             }
 
             // Add comment for the full diff review
@@ -160,7 +161,7 @@ export class Main {
             const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
 
             // Add ModelName
-            console.info(`🤖 Model Used              : ${modelUsed} $`);
+            console.info(`🤖 Model Used              : ${modelUsed}`);
 
             // Log cost analysis details
             console.info(`--- Cost Analysis ---`);
