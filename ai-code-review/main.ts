@@ -55,12 +55,13 @@ export class Main {
             apiVersion: apiVersion,
         });
 
+        let modelUsed="";
         try {
             // Keep track of the model used (on reviews and log)
             let modelUsed = getDeploymentName(endpointUrl);
             console.log("Deployment Name:", modelUsed);
         } catch (error) {
-            let modelUsed="";
+            
         }
 
         // Instantiate Repository and PullRequest objects
