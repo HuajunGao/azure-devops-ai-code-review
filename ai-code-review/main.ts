@@ -37,6 +37,9 @@ export class Main {
         const reviewWholeDiffAtOnce = tl.getBoolInput('reviewWholeDiffAtOnce', false); // Option to review the whole diff at once
         const addCostToComments = tl.getBoolInput('addCostToComments', false); // Option to include cost in comments
         const overwriteComments = tl.getInput('overwriteComments', false)!;
+        const modelTop_p = parseFloat(tl.getInput('modelTemperature', false) ?? '1.0'); // Model Top_p
+        const modelTemperature = parseFloat(tl.getInput('modelTemperature', false) ?? '1.0'); // Model Temperature
+
 
         //Pull the Model Name from the URI
         function getDeploymentName(url: string): string {
@@ -48,7 +51,6 @@ export class Main {
                 throw new Error("Deployment name not found in the URL");
             }
         }
-
 
         // Initialize Azure OpenAI client
         const client = new AzureOpenAI({
@@ -83,6 +85,8 @@ export class Main {
             tl.getBoolInput('reviewBestPractices', true),
             additionalPrompts,
             maxTokens,
+            modelTop_p,
+            modelTemperature,
             filesToReview.length
         );
 
@@ -162,6 +166,9 @@ export class Main {
 
             // Add ModelName
             console.info(`🤖 Model Used              : ${modelUsed}`);
+            console.info(`🤖 Model Temperature       : ${modelTemperature}`);
+            console.info(`🤖 Model Top_p             : ${modelTop_p}`);
+
 
             // Log cost analysis details
             console.info(`--- Cost Analysis ---`);

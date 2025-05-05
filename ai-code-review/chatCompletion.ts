@@ -4,6 +4,8 @@ import OpenAI, { AzureOpenAI } from 'openai';
 
 export class ChatCompletion {
     private readonly systemMessage: string = ''; // Initialize an empty system message
+    modelTemperature: number = 1.0; // Model Temperature
+    modelTop_p: number = 1.0; // Model Top_p
 
     constructor(
         private _openAi: AzureOpenAI, // OpenAI instance for generating text
@@ -12,8 +14,14 @@ export class ChatCompletion {
         checkForBestPractices: boolean = false, // Flag to check for adherence to best practices
         additionalPrompts: string[] = [], // Array for any additional prompts to include
         private _maxTokens: number = 16384, // Maximum tokens allowed for a request
+        modelTop_p: number = 1.0, // Model Top_p
+        modelTemperature: number = 1.0, // Model Temperature
         numberOfFilesToReview: number = 1 // Number of files in the pull request to review
-     ) {
+    ) {
+        // Constructing the LLM params
+        this.modelTop_p = modelTop_p;
+        this.modelTemperature = modelTemperature;
+
         // Constructing the system message for code review instructions
         this.systemMessage = `Your task is to act as a code reviewer of a Pull Request:
         ${numberOfFilesToReview > 1 ? '- Generate high-level summary and a technical walkthrough of all pull request changes' : null}
@@ -50,8 +58,8 @@ export class ChatCompletion {
 `}
     }
 
-    public async PerformCodeReview(diff: string, fileName: string): 
-            Promise<{response: string, promptTokens: number, completionTokens: number}> {
+    public async PerformCodeReview(diff: string, fileName: string):
+        Promise<{ response: string, promptTokens: number, completionTokens: number }> {
 
         // Check if the combined message exceeds the allowed token limit
         if (!this.doesMessageExceedTokenLimit(diff + this.systemMessage, this._maxTokens)) {
@@ -67,6 +75,8 @@ export class ChatCompletion {
                         content: diff // User's input (the diff of the code changes)
                     },
                 ],
+                temperature: this.modelTemperature,
+                top_p: this.modelTop_p,
                 model: '' // Specify the model to use (currently left as an empty string)
             });
 
@@ -87,7 +97,7 @@ export class ChatCompletion {
 
         // Log a warning if the diff exceeds token limits
         tl.warning(`Unable to process diff for ${fileName} as it exceeds token limits.`)
-        return {response: '', promptTokens: 0, completionTokens: 0}; // Return empty response and token counts
+        return { response: '', promptTokens: 0, completionTokens: 0 }; // Return empty response and token counts
     }
 
     private doesMessageExceedTokenLimit(message: string, tokenLimit: number): boolean {
