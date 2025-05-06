@@ -24,7 +24,7 @@ export class Main {
         }
 
         // Retrieve necessary inputs for Azure OpenAI configuration
-        const extensionVersion = '1.0.32';
+        const extensionVersion = '1.0.33';
         const endpointUrl = tl.getInput('azureOpenAiDeploymentEndpointUrl', true)!;
         const apiKey = tl.getInput('azureOpenAiApiKey', true)!;
         const apiVersion = tl.getInput('azureOpenAiApiVersion', true)!;
@@ -37,7 +37,7 @@ export class Main {
         const reviewWholeDiffAtOnce = tl.getBoolInput('reviewWholeDiffAtOnce', false); // Option to review the whole diff at once
         const addCostToComments = tl.getBoolInput('addCostToComments', false); // Option to include cost in comments
         const overwriteComments = tl.getInput('overwriteComments', false)!;
-        const modelTop_p = parseFloat(tl.getInput('modelTemperature', false) ?? '1.0'); // Model Top_p
+        const modelTop_p = parseFloat(tl.getInput('modelTop_p', false) ?? '1.0'); // Model Top_p
         const modelTemperature = parseFloat(tl.getInput('modelTemperature', false) ?? '1.0'); // Model Temperature
 
 
