@@ -43,10 +43,9 @@ export class PullRequest {
                 {
                     content: comment, // Content of the comment
                     commentType: 2, // Type of the comment (2 indicates a suggestion)
-
                     author: {
-                        displayName: this._author,
-                        id: '00000000-0000-0000-0000-000000000000'
+                        id: '58497668-6507-4062-b87c-23fd572e3cf3',
+                        displayName: this._author
                     }
 
                 }
@@ -85,7 +84,7 @@ export class PullRequest {
                 // If unauthorized, set the task result as failed, with instructions
                 tl.setResult(tl.TaskResult.Failed, "The Build Service must have 'Contribute to pull requests' access to the repository. See https://stackoverflow.com/a/57985733 for more information");
             }
-            tl.warning(response.statusText); // Log a warning for other response errors
+            tl.warning(response.statusText); // Log a warning for other response errors            
         }
 
         return response.ok; // Return the success status
