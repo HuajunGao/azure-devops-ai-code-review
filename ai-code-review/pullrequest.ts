@@ -42,12 +42,7 @@ export class PullRequest {
             comments: [
                 {
                     content: comment, // Content of the comment
-                    commentType: 2, // Type of the comment (2 indicates a suggestion)
-                    author: {
-                        id: '58497668-6507-4062-b87c-23fd572e3cf3',
-                        displayName: this._author
-                    }
-
+                    commentType: 2 // Type of the comment (2 indicates a suggestion)
                 }
             ],
 
