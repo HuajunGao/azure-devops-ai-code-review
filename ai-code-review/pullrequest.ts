@@ -9,6 +9,7 @@ export class PullRequest {
     private _teamProjectId: string;
     private _repositoryName: string;
     private _pullRequestId: string;
+    private _author: string;
 
     constructor() {
         this._httpsAgent = new Agent({ rejectUnauthorized: false });
@@ -17,6 +18,7 @@ export class PullRequest {
         this._teamProjectId = tl.getVariable('System.TeamProjectId')!;
         this._pullRequestId = tl.getVariable('System.PullRequest.PullRequestId')!;
         this._repositoryName = this.resolveRepositoryName();
+        this._author = 'Scalene AI Code Reviewer';
     }
 
     private resolveRepositoryName(): string {
@@ -40,9 +42,16 @@ export class PullRequest {
             comments: [
                 {
                     content: comment, // Content of the comment
-                    commentType: 2 // Type of the comment (2 indicates a suggestion)
+                    commentType: 2, // Type of the comment (2 indicates a suggestion)
+
+                    author: {
+                        displayName: this._author,
+                        id: '00000000-0000-0000-0000-000000000000'
+                    }
+
                 }
             ],
+
             status: 1, // Status of the thread (1 means active)
             // Thread context only provided if the comment is specific to a file
             threadContext: fileName.length > 0 ? {

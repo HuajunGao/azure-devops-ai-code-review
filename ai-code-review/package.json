@@ -1,6 +1,6 @@
 {
   "name": "azure-devops-ai-code-review",
-  "version": "1.0.33",
+  "version": "1.0.34",
   "description": "",
   "main": "index.js",
   "scripts": {
