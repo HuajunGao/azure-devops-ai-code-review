@@ -19,6 +19,20 @@ steps:
   displayName: 'npm install'
 
 - script: |
+    # Automatically increment patch version
+    npm run version:patch
+    
+    # Configure git for the pipeline
+    git config --global user.email "pipeline@azure-devops.com"
+    git config --global user.name "Azure DevOps Pipeline"
+    
+    # Commit and push the version changes
+    git add .
+    git commit -m "Auto-increment version [skip ci]"
+    git push origin HEAD:$(Build.SourceBranchName)
+  displayName: 'Auto-increment version and commit'
+
+- script: |
     npm install
     npm run build
   displayName: 'Build'

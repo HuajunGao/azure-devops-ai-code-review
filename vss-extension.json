@@ -6,8 +6,21 @@
   "name": "Scalene AI Code Review",
   "description": "AI code review extension to review pull request changes using your own Azure OpenAI endpoints",
   "public": false,
-  "categories": ["Azure Repos", "Azure Pipelines"],
-  "tags": ["ai", "openai", "gpt", "llm", "gpt4", "copilot", "code", "review", "chatgpt"],
+  "categories": [
+    "Azure Repos",
+    "Azure Pipelines"
+  ],
+  "tags": [
+    "ai",
+    "openai",
+    "gpt",
+    "llm",
+    "gpt4",
+    "copilot",
+    "code",
+    "review",
+    "chatgpt"
+  ],
   "repository": {
     "type": "git",
     "uri": "https://dev.azure.com/scalenegroup/Scalene%20Applications/_git/azure-devops-ai-code-review"
@@ -24,7 +37,9 @@
     {
       "id": "ai-code-review",
       "type": "ms.vss-distributed-task.task",
-      "targets": ["ms.vss-distributed-task.tasks"],
+      "targets": [
+        "ms.vss-distributed-task.tasks"
+      ],
       "properties": {
         "name": "ai-code-review"
       }

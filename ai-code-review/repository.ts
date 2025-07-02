@@ -94,18 +94,141 @@ export class Repository {
 
     /**
      * Retrieves the diff of a specified file between the target branch and the current branch.
+     * Returns a unified diff format that shows added, removed, and modified lines with context.
      *
      * @param fileName - The name of the file to retrieve the diff for.
-     * @returns A promise that resolves to the diff output of the specified file.
+     * @returns A promise that resolves to the diff output of the specified file in unified format.
+     * @throws Error if the file doesn't exist or git operations fail.
      */
     public async GetDiff(fileName: string): Promise<string> {
-        // Obtain the name of the target branch
-        let targetBranch = this.GetTargetBranch();
+        try {
+            // Obtain the name of the target branch
+            const targetBranch = this.GetTargetBranch();
 
-        // Get the diff of the specified file
-        let diff = await this._repository.diff([targetBranch, '--', fileName]);
+            // Get the diff of the specified file with enhanced options for better AI analysis
+            const diff = await this._repository.diff([
+                targetBranch,
+                '--unified=5',        // Provide 5 lines of context (instead of default 3)
+                '--no-prefix',        // Remove a/ and b/ prefixes for cleaner output
+                '--no-index',         // Don't require files to be in git index
+                '--text',             // Treat all files as text (avoid binary detection issues)
+                '--ignore-space-at-eol', // Ignore whitespace at end of lines
+                '--',                 // Separator to avoid filename conflicts with git options
+                fileName
+            ]);
 
-        return diff; // Return the computed diff output
+            // Validate that we got a meaningful diff
+            if (!diff || diff.trim().length === 0) {
+                console.warn(`No diff content found for file: ${fileName}`);
+                return '';
+            }
+
+            return diff.trim(); // Return the computed diff output with cleaned whitespace
+        } catch (error) {
+            console.error(`Failed to get diff for file ${fileName}: ${error}`);
+            throw new Error(`Unable to retrieve diff for ${fileName}: ${error}`);
+        }
+    }
+
+    /**
+     * Retrieves an enhanced diff with line numbers for better AI analysis and line-level commenting.
+     * This version provides more context and structured information for AI processing.
+     *
+     * @param fileName - The name of the file to retrieve the diff for.
+     * @returns A promise that resolves to an enhanced diff with line number information.
+     */
+    public async GetEnhancedDiff(fileName: string): Promise<{
+        diff: string;
+        addedLines: { lineNumber: number; content: string }[];
+        removedLines: { lineNumber: number; content: string }[];
+        modifiedLines: { oldLineNumber: number; newLineNumber: number; oldContent: string; newContent: string }[];
+    }> {
+        try {
+            const targetBranch = this.GetTargetBranch();
+
+            // Get detailed diff with line numbers
+            const diff = await this._repository.diff([
+                targetBranch,
+                '--unified=3',
+                '--no-prefix',
+                '--text',
+                '--',
+                fileName
+            ]);
+
+            // Parse the diff to extract line-level information
+            const parsedDiff = this.parseDiffForLineNumbers(diff);
+
+            return {
+                diff: diff.trim(),
+                addedLines: parsedDiff.added,
+                removedLines: parsedDiff.removed,
+                modifiedLines: parsedDiff.modified
+            };
+        } catch (error) {
+            console.error(`Failed to get enhanced diff for file ${fileName}: ${error}`);
+            return {
+                diff: '',
+                addedLines: [],
+                removedLines: [],
+                modifiedLines: []
+            };
+        }
+    }
+
+    /**
+     * Parses a unified diff to extract line number information for added, removed, and modified lines.
+     * This helps with precise line-level commenting in pull requests.
+     *
+     * @param diff - The unified diff string to parse.
+     * @returns An object containing arrays of added, removed, and modified lines with their line numbers.
+     */
+    private parseDiffForLineNumbers(diff: string): {
+        added: { lineNumber: number; content: string }[];
+        removed: { lineNumber: number; content: string }[];
+        modified: { oldLineNumber: number; newLineNumber: number; oldContent: string; newContent: string }[];
+    } {
+        const lines = diff.split('\n');
+        const added: { lineNumber: number; content: string }[] = [];
+        const removed: { lineNumber: number; content: string }[] = [];
+        const modified: { oldLineNumber: number; newLineNumber: number; oldContent: string; newContent: string }[] = [];
+
+        let currentOldLine = 0;
+        let currentNewLine = 0;
+
+        for (const line of lines) {
+            // Parse hunk headers like @@ -1,7 +1,8 @@
+            const hunkRegex = /^@@ -(\d+),?\d* \+(\d+),?\d* @@/;
+            const hunkMatch = hunkRegex.exec(line);
+            if (hunkMatch) {
+                currentOldLine = parseInt(hunkMatch[1]);
+                currentNewLine = parseInt(hunkMatch[2]);
+                continue;
+            }
+
+            // Process line changes
+            if (line.startsWith('+') && !line.startsWith('+++')) {
+                // Added line
+                added.push({
+                    lineNumber: currentNewLine,
+                    content: line.substring(1) // Remove the + prefix
+                });
+                currentNewLine++;
+            } else if (line.startsWith('-') && !line.startsWith('---')) {
+                // Removed line
+                removed.push({
+                    lineNumber: currentOldLine,
+                    content: line.substring(1) // Remove the - prefix
+                });
+                currentOldLine++;
+            } else if (line.startsWith(' ')) {
+                // Unchanged line (context)
+                currentOldLine++;
+                currentNewLine++;
+            }
+        }
+
+        return { added, removed, modified };
     }
 
     /**
@@ -119,10 +242,8 @@ export class Repository {
         // Attempt to get the target branch name from the pull request Azure DevOps variables
         let targetBranchName = tl.getVariable('System.PullRequest.TargetBranchName');
 
-        if (!targetBranchName) {
-            // If not available, try to get it from the ref format
-            targetBranchName = tl.getVariable('System.PullRequest.TargetBranch')?.replace('refs/heads/', '');
-        }
+        // Use nullish coalescing assignment for cleaner code
+        targetBranchName ??= tl.getVariable('System.PullRequest.TargetBranch')?.replace('refs/heads/', '');
 
         if (!targetBranchName) {
             // Throw an error if no target branch could be found

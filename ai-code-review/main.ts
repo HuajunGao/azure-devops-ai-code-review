@@ -34,7 +34,7 @@ export class Main {
         const promptTokensPricePerMillionTokens = parseFloat(tl.getInput('promptTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for prompts
         const completionTokensPricePerMillionTokens = parseFloat(tl.getInput('completionTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for completions
         const maxTokens = parseInt(tl.getInput('maxTokens', false) ?? '16384'); // Maximum tokens
-        const reviewWholeDiffAtOnce = tl.getBoolInput('reviewWholeDiffAtOnce', false); // Option to review the whole diff at once
+        const enableLineByLineReview = tl.getBoolInput('enableLineByLineReview', true); // Option to enable line-by-line reviews
         const addCostToComments = tl.getBoolInput('addCostToComments', false); // Option to include cost in comments
         const overwriteComments = tl.getInput('overwriteComments', false)!;
         const modelTop_p = parseFloat(tl.getInput('modelTop_p', false) ?? '1.0'); // Model Top_p
@@ -43,9 +43,9 @@ export class Main {
 
         //Pull the Model Name from the URI
         function getDeploymentName(url: string): string {
-            const regex = /deployments\/([^\/]+)/;
-            const match = url.match(regex);
-            if (match && match[1]) {
+            const regex = /deployments\/([^/]+)/;
+            const match = regex.exec(url);
+            if (match?.[1]) {
                 return match[1];
             } else {
                 throw new Error("Deployment name not found in the URL");
@@ -63,9 +63,9 @@ export class Main {
         try {
             // Keep track of the model used (on reviews and log)
             modelUsed = getDeploymentName(endpointUrl);
-            
         } catch (error) {
-            modelUsed = "Unknown";            
+            console.warn(`Failed to extract deployment name from URL: ${error}`);
+            modelUsed = "Unknown";
         }
 
         console.info("Deployment Name:", modelUsed);
@@ -76,6 +76,13 @@ export class Main {
 
         // Get the list of changed files to review
         let filesToReview = await this._repository.GetChangedFiles(fileExtensions, filesToExclude);
+
+        // Early exit if no files to review
+        if (!filesToReview || filesToReview.length === 0) {
+            console.info("No files found to review based on the specified filters.");
+            tl.setResult(tl.TaskResult.Skipped, "No files found to review.");
+            return;
+        }
 
         // Instantiate ChatCompletion to manage code review interactions
         this._chatCompletion = new ChatCompletion(
@@ -101,60 +108,147 @@ export class Main {
         // Initialize counters for token usage
         let promptTokensTotal = 0;
         let completionTokensTotal = 0;
-        let fullDiff = ''; // Variable to accumulate full diff if reviewing all at once
 
-        // Loop through each file to review individually
-        for (let index = 0; index < filesToReview.length; index++) {
-            const fileToReview = filesToReview[index];
-
-            // Get the diff for the current file
-            let diff = await this._repository.GetDiff(fileToReview);
-
-            if (!reviewWholeDiffAtOnce) {
-                // Perform code review for the single file diff
-                let review = await this._chatCompletion.PerformCodeReview(diff, fileToReview);
-                promptTokensTotal += review.promptTokens; // Accumulate prompt tokens used
-                completionTokensTotal += review.completionTokens; // Accumulate completion tokens used
-
-                // Add comments based on review response
-                if (review.response.indexOf('NO_COMMENT') < 0) {
-                    console.info(`Completed review of file ${fileToReview}`);
-                    await this._pullRequest.AddComment(fileToReview, review.response); // Add comment if there are any
+        // Approach 1: Generate summary-only review for all files combined
+        console.info('Generating summary for all files combined...');
+        let fullDiff = '';
+        
+        try {
+            // Build the full diff from all files
+            for (const fileToReview of filesToReview) {
+                const diff = await this._repository.GetDiff(fileToReview);
+                if (diff && diff.trim().length > 0) {
+                    fullDiff += `\n\n--- ${fileToReview} ---\n${diff}`;
                 } else {
-                    console.info(`No comments for file ${fileToReview}`);
+                    console.warn(`No diff content found for file: ${fileToReview}`);
+                }
+            }
+
+            // Check if we have any diff content to review
+            if (!fullDiff || fullDiff.trim().length === 0) {
+                console.info("No diff content found in any files.");
+                tl.setResult(tl.TaskResult.Skipped, "No code changes to review.");
+                return;
+            }
+
+        } catch (error) {
+            console.error(`Error building full diff: ${error}`);
+            tl.setResult(tl.TaskResult.Failed, `Failed to retrieve file diffs: ${error}`);
+            return;
+        }
+
+        // Generate summary for the full diff
+        let summaryResult;
+        try {
+            summaryResult = await this._chatCompletion.GenerateSummary(fullDiff, 'Full Diff');
+            promptTokensTotal += summaryResult.promptTokens;
+            completionTokensTotal += summaryResult.completionTokens;
+        } catch (error) {
+            console.error(`Error generating summary: ${error}`);
+            tl.setResult(tl.TaskResult.Failed, `Failed to generate code review summary: ${error}`);
+            return;
+        }
+
+        // Prepare and add the summary comment
+        let comment = summaryResult.summary;
+        if (addCostToComments) {
+            // Calculate cost for tokens and add to the comment
+            const promptTokensCost = promptTokensTotal * (promptTokensPricePerMillionTokens / 1000000);
+            const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
+            const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
+            comment += `\n\n💰 _It cost $${totalCostString} to create this review_`;
+            comment += `\n🤖 _Model used: ${modelUsed}_`;
+            comment += `\n✅ _Extension version: ${extensionVersion}_`;
+        }
+
+        // Add comment for the full diff review
+        if (summaryResult.summary && summaryResult.summary.indexOf('NO_COMMENT') < 0) {
+            console.info(`Completed summary review for ${filesToReview.length} files`);
+            await this._pullRequest.AddComment("", comment); // Add full diff summary comment
+        } else {
+            console.info(`No comments for full diff summary`);
+        }
+
+        // If the enableLineByLineReview option is enabled, do line-by-line reviews
+        if (enableLineByLineReview) {
+            // Approach 2: Generate line-by-line review for each file individually using the enhanced diff with precise line targeting
+            console.info('Generating line-by-line reviews for individual files with enhanced diff analysis...');
+
+            for (let index = 0; index < filesToReview.length; index++) {
+                const fileToReview = filesToReview[index];
+                
+                try {
+                    // Get the enhanced diff with structured line data
+                    const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
+                    
+                    // Skip files with no meaningful changes
+                    if (!enhancedDiff.diff || enhancedDiff.diff.trim().length === 0) {
+                        console.info(`Skipping ${fileToReview} - no diff content`);
+                        continue;
+                    }
+
+                    // Log enhanced diff insights for debugging
+                    console.info(`Enhanced diff analysis for ${fileToReview}: ${enhancedDiff.addedLines.length} additions, ${enhancedDiff.removedLines.length} deletions`);
+
+                    // Generate line-by-line comments using both the summary context and enhanced diff data
+                    console.info(`Processing line-by-line review for file: ${fileToReview}`);
+                    const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(
+                        enhancedDiff.diff, 
+                        summaryResult.summary, 
+                        fileToReview
+                    );
+                    
+                    // Track tokens for line review
+                    promptTokensTotal += lineReviewResult.promptTokens;
+                    completionTokensTotal += lineReviewResult.completionTokens;
+
+                    // Add line-specific comments with enhanced precision
+                    if (lineReviewResult.comments && lineReviewResult.comments.length > 0) {
+                        for (const lineComment of lineReviewResult.comments) {
+                            if (lineComment.comment && lineComment.comment.indexOf('NO_COMMENT') < 0) {
+                                // Validate line number against enhanced diff data for accuracy
+                                const isValidLine = enhancedDiff.addedLines.some(line => line.lineNumber === lineComment.lineNumber) ||
+                                                  enhancedDiff.removedLines.some(line => line.lineNumber === lineComment.lineNumber);
+                                
+                                if (isValidLine || lineComment.lineNumber > 0) {
+                                    console.info(`Adding line comment for ${lineComment.fileName} at line ${lineComment.lineNumber}`);
+                                    await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, lineComment.lineNumber);
+                                } else {
+                                    console.warn(`Skipping invalid line number ${lineComment.lineNumber} for ${lineComment.fileName}`);
+                                }
+                            }
+                        }
+                        console.info(`Completed line review for ${fileToReview} - Added ${lineReviewResult.comments.length} line comments`);
+                    } else {
+                        console.info(`No line comments generated for ${fileToReview}`);
+                    }
+
+                } catch (error) {
+                    console.error(`Error processing line-by-line review for ${fileToReview}: ${error}`);
+                    // Fallback to regular diff if enhanced diff fails
+                    try {
+                        console.info(`Falling back to regular diff for ${fileToReview}`);
+                        const diff = await this._repository.GetDiff(fileToReview);
+                        if (diff && diff.trim().length > 0) {
+                            const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(diff, summaryResult.summary, fileToReview);
+                            promptTokensTotal += lineReviewResult.promptTokens;
+                            completionTokensTotal += lineReviewResult.completionTokens;
+                            
+                            if (lineReviewResult.comments && lineReviewResult.comments.length > 0) {
+                                for (const lineComment of lineReviewResult.comments) {
+                                    if (lineComment.comment && lineComment.comment.indexOf('NO_COMMENT') < 0) {
+                                        await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, lineComment.lineNumber);
+                                    }
+                                }
+                            }
+                        }
+                    } catch (fallbackError) {
+                        console.error(`Fallback also failed for ${fileToReview}: ${fallbackError}`);
+                    }
                 }
 
                 // Update progress percentage based on reviewed files
-                tl.setProgress((fileToReview.length / 100) * index, 'Performing Code Review');
-            } else {
-                // Accumulate diff for full diff review
-                fullDiff += diff;
-            }
-        }
-
-        // If reviewing the entire diff at once, process it
-        if (reviewWholeDiffAtOnce) {
-            let review = await this._chatCompletion.PerformCodeReview(fullDiff, 'Full Diff');
-            promptTokensTotal += review.promptTokens; // Accumulate prompt tokens used
-            completionTokensTotal += review.completionTokens; // Accumulate completion tokens used
-
-            let comment = review.response; // Get the review response comment
-            if (addCostToComments) {
-                // Calculate cost for tokens and add to the comment
-                const promptTokensCost = promptTokensTotal * (promptTokensPricePerMillionTokens / 1000000);
-                const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
-                const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
-                comment += `\n\n💰 _It cost $${totalCostString} to create this review_`;
-                comment += `\n🤖 _Model used: ${modelUsed}_`;
-                comment += `\n✅ _Extension version: ${extensionVersion}_`;
-            }
-
-            // Add comment for the full diff review
-            if (review.response.indexOf('NO_COMMENT') < 0) {
-                console.info(`Completed review for ${filesToReview.length} files`);
-                await this._pullRequest.AddComment("", comment); // Add full diff comment
-            } else {
-                console.info(`No comments for full diff`);
+                tl.setProgress(((index + 1) / filesToReview.length) * 100, 'Performing Code Review');
             }
         }
 

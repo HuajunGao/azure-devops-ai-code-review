@@ -3,13 +3,13 @@ import { Agent } from "https";
 import fetch from 'node-fetch';
 
 export class PullRequest {
-    private _httpsAgent: Agent;
+    private readonly _httpsAgent: Agent;
 
-    private _collectionUri: string;
-    private _teamProjectId: string;
-    private _repositoryName: string;
-    private _pullRequestId: string;
-    private _author: string;
+    private readonly _collectionUri: string;
+    private readonly _teamProjectId: string;
+    private readonly _repositoryName: string;
+    private readonly _pullRequestId: string;
+    private readonly _author: string;
 
     constructor() {
         this._httpsAgent = new Agent({ rejectUnauthorized: false });
@@ -24,12 +24,12 @@ export class PullRequest {
     private resolveRepositoryName(): string {
         const sourceUri = tl.getVariable('System.PullRequest.SourceRepositoryUri');
         const fallback = tl.getVariable('Build.Repository.Name');
-        const match = sourceUri?.match(/_git\/([^\/]+)$/);
-        return match?.[1] || fallback!;
+        const match = sourceUri?.match(/_git\/([^/]+)$/);
+        return match?.[1] ?? fallback!;
     }
 
     // Method to add a comment to a pull request
-    public async AddComment(fileName: string, comment: string): Promise<boolean> {
+    public async AddComment(fileName: string, comment: string, lineNumber?: number): Promise<boolean> {
         console.info(`Comment added to ${fileName}`); // Log the file name where the comment is added
 
         // Ensure file name starts with a '/'
@@ -49,7 +49,8 @@ export class PullRequest {
             status: 1, // Status of the thread (1 means active)
             // Thread context only provided if the comment is specific to a file
             threadContext: fileName.length > 0 ? {
-                filePath: fileName
+                filePath: fileName,
+                ...(lineNumber !== undefined && { line: lineNumber }) // Only include line if provided
             } : null,
             pullRequestThreadContext: {
                 changeTrackingId: 1, // Tracking ID for change
@@ -63,7 +64,7 @@ export class PullRequest {
         let endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=7.0`;
 
         // Sending POST request to add the comment
-        var response = await fetch(endpoint, {
+        const response = await fetch(endpoint, {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
@@ -74,7 +75,7 @@ export class PullRequest {
         });
 
         // Handle response status
-        if (response.ok == false) {
+        if (!response.ok) {
             if (response.status == 401) {
                 // If unauthorized, set the task result as failed, with instructions
                 tl.setResult(tl.TaskResult.Failed, "The Build Service must have 'Contribute to pull requests' access to the repository. See https://stackoverflow.com/a/57985733 for more information");
@@ -101,7 +102,7 @@ export class PullRequest {
         });
 
         // Handle response status
-        if (response.ok == false) {
+        if (!response.ok) {
             tl.warning(`Failed to delete comment from url ${removeCommentUrl} the response was ${response.statusText}`); // Log warning if deletion fails
         }
 
@@ -143,7 +144,7 @@ export class PullRequest {
         });
 
         // Handle response status
-        if (threadsResponse.ok == false) {
+        if (!threadsResponse.ok) {
             tl.warning(`Failed to retrieve threads from url ${threadsEndpoint} the response was ${threadsResponse.statusText}`); // Log warning for retrieval failure
         }
 
@@ -166,7 +167,7 @@ export class PullRequest {
         });
 
         // Handle response status
-        if (commentsResponse.ok == false) {
+        if (!commentsResponse.ok) {
             tl.warning(`Failed to retrieve comments from url ${commentsEndpoint} the response was ${commentsResponse.statusText}`); // Log warning if retrieval fails
         }
 
