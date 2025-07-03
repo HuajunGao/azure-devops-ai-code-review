@@ -47,10 +47,13 @@ export class PullRequest {
             ],
 
             status: 1, // Status of the thread (1 means active)
-            // Thread context only provided if the comment is specific to a file
+            // Thread context now uses rightFileStart and rightFileEnd for precise location
             threadContext: fileName.length > 0 ? {
                 filePath: fileName,
-                ...(lineNumber !== undefined && { line: lineNumber }) // Only include line if provided
+                ...(lineNumber !== undefined && {
+                    rightFileStart: { line: lineNumber, offset: 1 },
+                    rightFileEnd: { line: lineNumber, offset: 1 }
+                })
             } : null,
             pullRequestThreadContext: {
                 changeTrackingId: 1, // Tracking ID for change
