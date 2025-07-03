@@ -35,7 +35,11 @@ export class Main {
         const promptTokensPricePerMillionTokens = parseFloat(tl.getInput('promptTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for prompts
         const completionTokensPricePerMillionTokens = parseFloat(tl.getInput('completionTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for completions
         const maxTokens = parseInt(tl.getInput('maxTokens', false) ?? '16384'); // Maximum tokens
-        const enableLineByLineReview = tl.getBoolInput('enableLineByLineReview', false) ?? true; // Option to enable line-by-line reviews, defaults to true
+        // Determine if line-by-line review input was provided; default to true when not set
+        const _enableInput = tl.getInput('enableLineByLineReview', false);
+        const enableLineByLineReview: boolean = _enableInput !== undefined
+            ? tl.getBoolInput('enableLineByLineReview', false)
+            : true;
         const addCostToComments = tl.getBoolInput('addCostToComments', false); // Option to include cost in comments
         const overwriteComments = tl.getInput('overwriteComments', false)!;
         const modelTop_p = parseFloat(tl.getInput('modelTop_p', false) ?? '1.0'); // Model Top_p
