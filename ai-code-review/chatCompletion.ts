@@ -57,13 +57,25 @@ export class ChatCompletion {
         - Overall assessment based on the review criteria above`;
 
         // Line-by-line review system prompt
-        this.lineReviewSystemPrompt = `You are a code reviewer. Based on the provided summary context, generate specific line-by-line comments for the code changes.
+        this.lineReviewSystemPrompt = `You are a code reviewer. Based on the provided summary context, generate specific line-by-line comments for CRITICAL ISSUES ONLY.
         
         ${this.baseReviewCriteria}
         
-        Format each comment as: "Line X: [specific comment about that line]"
-        Only comment on lines that need attention based on the criteria above.
-        Ensure your line comments are consistent with the summary assessment provided.`;
+        IMPORTANT: Only comment on critical issues such as:
+        - Serious bugs or logical errors
+        - Major security vulnerabilities
+        - Significant performance problems
+        - Critical best practice violations that could cause major issues
+        
+        DO NOT comment on:
+        - Minor formatting or style issues
+        - Trivial improvements
+        - Non-critical suggestions
+        - Code that is working correctly but could be slightly optimized
+        
+        Format each comment as: "Line X: [specific comment about that critical issue]"
+        If no critical issues are found, respond with "NO_CRITICAL_ISSUES"
+        Ensure your line comments focus only on the most important problems that must be addressed.`;
 
         // If there are multiple files, append specific instructions for tabulated comments
         if (numberOfFilesToReview > 1) {
