@@ -25,18 +25,25 @@ steps:
   displayName: 'npm install'
 
 - script: |
+    # Check if the last commit was a version bump commit
+    LAST_COMMIT_MSG=$(git log -1 --pretty=format:"%s")
+    if [[ "$LAST_COMMIT_MSG" == *"Auto-increment version"* ]]; then
+      echo "Last commit was a version bump, skipping auto-increment"
+      exit 0
+    fi
+
     # Configure git user identity BEFORE running any git commands
     git config --global user.email "pipeline@azure-devops.com"
     git config --global user.name "Azure DevOps Pipeline"
     
     # Use our custom bump script (avoids npm version git issues)
     npm run bump:patch
-    
+
     # Commit and push the version changes back to repo
     git add .
     git commit -m "Auto-increment version [skip ci]" || echo "No changes to commit"
     git push origin HEAD:$(Build.SourceBranchName)
-  displayName: 'Auto-increment version and commit'
+    displayName: 'Auto-increment version and commit'
 
 - script: |
     npm install
