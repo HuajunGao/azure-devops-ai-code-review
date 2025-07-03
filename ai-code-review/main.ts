@@ -30,6 +30,7 @@ export class Main {
         const apiVersion = tl.getInput('azureOpenAiApiVersion', true)!;
         const fileExtensions = tl.getInput('fileExtensions', false);
         const filesToExclude = tl.getInput('fileExcludes', false);
+        const foldersToExclude = tl.getInput('folderExcludes', false);
         const additionalPrompts = tl.getInput('additionalPrompts', false)?.split(','); // Split additional prompts by comma
         const promptTokensPricePerMillionTokens = parseFloat(tl.getInput('promptTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for prompts
         const completionTokensPricePerMillionTokens = parseFloat(tl.getInput('completionTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for completions
@@ -75,7 +76,7 @@ export class Main {
         this._pullRequest = new PullRequest();
 
         // Get the list of changed files to review
-        let filesToReview = await this._repository.GetChangedFiles(fileExtensions, filesToExclude);
+        let filesToReview = await this._repository.GetChangedFiles(fileExtensions, filesToExclude, foldersToExclude);
 
         // Early exit if no files to review
         if (!filesToReview || filesToReview.length === 0) {
