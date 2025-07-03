@@ -8,6 +8,12 @@ variables:
   - group: 'Visual Studio Marketplace'
 
 steps:
+- checkout: self
+  persistCredentials: "true"
+  submodules: "true"
+  fetchDepth: "0"
+  displayName: "Checkout code with full history"
+
 - task: NodeTool@0
   inputs:
     versionSpec: '20.x'
@@ -19,21 +25,20 @@ steps:
   displayName: 'npm install'
 
 - script: |
-    # Automatically increment patch version
-    npm run version:patch
-    
-    # Configure git for the pipeline
+    # Configure git user identity BEFORE running any git commands
     git config --global user.email "pipeline@azure-devops.com"
     git config --global user.name "Azure DevOps Pipeline"
     
-    # Commit and push the version changes
+    # Use our custom bump script (avoids npm version git issues)
+    npm run bump:patch
+    
+    # Commit and push the version changes back to repo
     git add .
-    git commit -m "Auto-increment version [skip ci]"
+    git commit -m "Auto-increment version [skip ci]" || echo "No changes to commit"
     git push origin HEAD:$(Build.SourceBranchName)
   displayName: 'Auto-increment version and commit'
 
 - script: |
-    npm install
     npm run build
   displayName: 'Build'
   workingDirectory: '$(Build.SourcesDirectory)/ai-code-review'
