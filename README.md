@@ -72,6 +72,7 @@ You can set the token pricing on the task parameters and then you can see from y
         maxTokens: 16384
         fileExtensions: '.js,.ts,.css,.html,.py,.tf'
         fileExcludes: 'file1.js,file2.py,secret.txt'
+        folderExcludes: 'util,data,docs,check,test'
         additionalPrompts: |
           Fix variable naming, Ensure consistent indentation, Review error handling approach, Check for OWASP best practices
   ```
