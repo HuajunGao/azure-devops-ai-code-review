@@ -59,9 +59,10 @@ export class Repository {
      *
      * @param fileExtensions - A comma-separated string of file extensions to include.
      * @param filesToExclude - A comma-separated string of filenames to exclude.
+     * @param foldersToExclude - A comma-separated string of folder names to exclude.
      * @returns A promise that resolves to an array of file paths that have changed.
      */
-    public async GetChangedFiles(fileExtensions: string | undefined, filesToExclude: string | undefined): Promise<string[]> {
+    public async GetChangedFiles(fileExtensions: string | undefined, filesToExclude: string | undefined, foldersToExclude: string | undefined): Promise<string[]> {
         // Fetch the latest changes from the remote repository
         await this._repository.fetch();
 
@@ -70,15 +71,15 @@ export class Repository {
 
         // Get the names of changed files between the current branch and the target branch
         let diffs = await this._repository.diff([targetBranch, '--name-only', '--diff-filter=AM']);
-        let files = diffs.split('\n').filter(line => line.trim().length > 0); // Split into lines and filter out empty entries
+        let files = diffs.split('\n').filter((line: string) => line.trim().length > 0); // Split into lines and filter out empty entries
         // Filter out binary files by checking against the binaryExtensions list
-        let filesToReview = files.filter(file => !binaryExtensions.includes(file.slice((file.lastIndexOf(".") - 1 >>> 0) + 2)));
+        let filesToReview = files.filter((file: string) => !binaryExtensions.includes(file.slice((file.lastIndexOf(".") - 1 >>> 0) + 2)));
 
         if (fileExtensions) {
             console.log(`File extensions specified: ${fileExtensions}`);
             // Include only files that match specified extensions
             let fileExtensionsToInclude = fileExtensions.trim().split(',');
-            filesToReview = filesToReview.filter(file => fileExtensionsToInclude.includes(file.substring(file.lastIndexOf('.'))));
+            filesToReview = filesToReview.filter((file: string) => fileExtensionsToInclude.includes(file.substring(file.lastIndexOf('.'))));
         } else {
             console.log('No file extensions specified. All files will be reviewed.');
         }
@@ -86,7 +87,14 @@ export class Repository {
         if (filesToExclude) {
             // Exclude any files that match the specified filenames
             let fileNamesToExclude = filesToExclude.trim().split(',');
-            filesToReview = filesToReview.filter(file => !fileNamesToExclude.includes(file.split('/').pop()!.trim()));
+            filesToReview = filesToReview.filter((file: string) => !fileNamesToExclude.includes(file.split('/').pop()!.trim()));
+        }
+        if (foldersToExclude) {
+            // Exclude any files that match the specified folders
+            let foldersToExcludeArray = foldersToExclude.trim().split(',');
+            filesToReview = filesToReview.filter((file: string) => {
+                return !foldersToExcludeArray.some(folder => file.startsWith(folder.trim() + '/'));
+            });
         }
 
         return filesToReview; // Return the filtered list of changed files
