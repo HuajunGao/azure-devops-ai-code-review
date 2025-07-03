@@ -118,7 +118,6 @@ export class Repository {
                 targetBranch,
                 '--unified=5',        // Provide 5 lines of context (instead of default 3)
                 '--no-prefix',        // Remove a/ and b/ prefixes for cleaner output
-                '--no-index',         // Don't require files to be in git index
                 '--text',             // Treat all files as text (avoid binary detection issues)
                 '--ignore-space-at-eol', // Ignore whitespace at end of lines
                 '--',                 // Separator to avoid filename conflicts with git options
