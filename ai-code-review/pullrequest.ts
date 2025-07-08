@@ -93,8 +93,7 @@ export class PullRequest {
             }
             tl.warning(`${response.status} ${response.statusText}: ${responseText}`); // Log a warning for other response errors            
         } else {
-            const responseData = await response.json();
-            console.debug(`Success response:`, JSON.stringify(responseData, null, 2));
+            console.debug(`Success response`);
         }
 
         return response.ok; // Return the success status
