@@ -91,6 +91,14 @@ export class ChatCompletion {
         - Non-critical suggestions
         - Code that is working correctly but could be slightly optimized
         
+        CRITICAL GUIDELINES FOR COMMENTS:
+        - Each comment must be UNIQUE and SPECIFIC to the exact line
+        - DO NOT repeat the same type of issue across multiple lines
+        - If you identify a pattern (e.g., missing error handling), comment on the MOST CRITICAL instance only
+        - Focus on the WORST or MOST IMPACTFUL issue per line
+        - Avoid generic comments that could apply to multiple lines
+        - Be concise and actionable - each comment should address a distinct problem
+        
         ${this.diffFormatDescription}
         
         RESPONSE FORMAT: Return your response as a JSON object with this structure:
@@ -105,7 +113,7 @@ export class ChatCompletion {
         
         If no critical issues are found, return: {"comments": []}
         
-        Ensure your line comments focus only on the most important problems that must be addressed.`;
+        Review the entire diff first, identify the most critical issues, then provide ONE unique comment per line that needs attention. Avoid repetitive comments about the same type of issue.`;
 
         // If there are multiple files, append specific instructions for tabulated comments
         if (numberOfFilesToReview > 1) {
@@ -230,11 +238,59 @@ export class ChatCompletion {
             }
         }
 
+        // Consolidate multiple comments for the same line number
+        const consolidatedComments = this.consolidateLineComments(comments);
+
         return {
-            comments,
+            comments: consolidatedComments,
             promptTokens: tokenUsage?.prompt_tokens ?? 0,
             completionTokens: tokenUsage?.completion_tokens ?? 0
         };
+    }
+
+    /**
+     * Consolidates multiple comments for the same line number into a single comment
+     * @param comments Array of comments that may have duplicates for the same line
+     * @returns Array of consolidated comments with one comment per line
+     */
+    private consolidateLineComments(comments: { fileName: string, lineNumber: number, comment: string }[]): { fileName: string, lineNumber: number, comment: string }[] {
+        const lineCommentsMap = new Map<number, string[]>();
+        
+        // Group comments by line number
+        comments.forEach(comment => {
+            if (!lineCommentsMap.has(comment.lineNumber)) {
+                lineCommentsMap.set(comment.lineNumber, []);
+            }
+            lineCommentsMap.get(comment.lineNumber)!.push(comment.comment);
+        });
+
+        // Consolidate multiple comments for each line
+        const consolidatedComments: { fileName: string, lineNumber: number, comment: string }[] = [];
+        
+        lineCommentsMap.forEach((commentsForLine, lineNumber) => {
+            if (commentsForLine.length === 1) {
+                // Single comment - use as is
+                consolidatedComments.push({
+                    fileName: comments[0].fileName,
+                    lineNumber,
+                    comment: commentsForLine[0]
+                });
+            } else {
+                // Multiple comments - consolidate with bullet points
+                const consolidatedComment = commentsForLine
+                    .map((comment, index) => `• ${comment}`)
+                    .join('\n');
+                
+                consolidatedComments.push({
+                    fileName: comments[0].fileName,
+                    lineNumber,
+                    comment: consolidatedComment
+                });
+            }
+        });
+
+        console.info(`Consolidated ${comments.length} comments into ${consolidatedComments.length} line comments`);
+        return consolidatedComments;
     }
 
 }
