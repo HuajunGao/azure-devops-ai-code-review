@@ -44,11 +44,30 @@ export class PullRequest {
     }
 
     // Method to add a comment to a pull request
+    private async getPullRequestDetails(): Promise<any> {
+        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}?api-version=${apiVersion}`;
+        const response = await fetch(endpoint, {
+            headers: {
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
+                'Content-Type': 'application/json'
+            },
+            agent: this._httpsAgent
+        });
+
+        if (!response.ok) {
+            console.error(`Failed to get PR details: ${response.status} ${response.statusText}`);
+            return null;
+        }
+
+        return await response.json();
+    }
+
     public async AddComment(fileName: string, comment: string, lineNumber?: number): Promise<boolean> {
-        console.log('========== Start AddComment ==========');
-        console.log(`Input fileName: "${fileName}"`);
-        console.log(`Input lineNumber: ${lineNumber}`);
-        console.log(`Input comment length: ${comment.length} characters`);
+        try {
+            console.log('========== Start AddComment ==========');
+            console.log(`Input fileName: "${fileName}"`);
+            console.log(`Input lineNumber: ${lineNumber}`);
+            console.log(`Input comment length: ${comment.length} characters`);
 
         // Log source URI for debugging file path issues
         const sourceUri = tl.getVariable('System.PullRequest.SourceRepositoryUri');
@@ -56,35 +75,44 @@ export class PullRequest {
         
         const now = new Date().toISOString();
         
-        // Body of the request for adding a comment
-        let body: any = {
-            id: -1,
-            comments: [
-                {
-                    content: comment,
-                    commentType: 1
-                }
-            ],
-            status: 1,
-            lastUpdatedDate: now,
-            publishedDate: now,
-            properties: {
-                "Microsoft.TeamFoundation.Discussion.SupportsMarkdown": {
-                    "type": "System.Int32",
-                    "value": 1
-                },
-                "Microsoft.TeamFoundation.Discussion.UniqueID": {
-                    "type": "System.String",
-                    "value": `${Date.now()}-${Math.random().toString(36).substring(7)}`
-                }
-            },
-            pullRequestThreadContext: {
-                changeTrackingId: 2,
-                iterationContext: {
-                    firstComparingIteration: 1,
-                    secondComparingIteration: 1
-                }
+        // Body of the request for adding a comment            // Get PR details to get the correct iteration context
+            const prDetails = await this.getPullRequestDetails();
+            if (!prDetails) {
+                console.error('Failed to get PR details, cannot add comment');
+                return false;
             }
+
+            const currentIteration = prDetails.iteration?.id ?? 1;
+            console.log(`Current PR iteration: ${currentIteration}`);
+
+            let body: any = {
+                id: -1,
+                comments: [
+                    {
+                        content: comment,
+                        commentType: 1
+                    }
+                ],
+                status: 1,
+                lastUpdatedDate: now,
+                publishedDate: now,
+                properties: {
+                    "Microsoft.TeamFoundation.Discussion.SupportsMarkdown": {
+                        "type": "System.Int32",
+                        "value": 1
+                    },
+                    "Microsoft.TeamFoundation.Discussion.UniqueID": {
+                        "type": "System.String",
+                        "value": `${Date.now()}-${Math.random().toString(36).substring(7)}`
+                    }
+                },
+                pullRequestThreadContext: {
+                    changeTrackingId: 2,
+                    iterationContext: {
+                        firstComparingIteration: currentIteration,
+                        secondComparingIteration: currentIteration
+                    }
+                }
         };
 
         // Only add threadContext if we have a specific file to comment on
@@ -167,6 +195,10 @@ export class PullRequest {
         console.log('========== End AddComment ==========\n');
 
         return response.ok; // Return the success status
+        } catch (error) {
+            console.error('Error in AddComment:', error);
+            return false;
+        }
     }
 
     // Method to delete a specific comment in a thread
