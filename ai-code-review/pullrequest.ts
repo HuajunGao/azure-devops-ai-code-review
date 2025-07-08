@@ -12,6 +12,7 @@ export class PullRequest {
     private readonly _repositoryName: string;
     private readonly _pullRequestId: string;
     private readonly _author: string;
+    private _cachedIterations: any = null;
 
     constructor() {
         this._httpsAgent = new Agent({ rejectUnauthorized: false });
@@ -62,6 +63,92 @@ export class PullRequest {
         return await response.json();
     }
 
+    // Method to get pull request iterations
+    private async getPullRequestIterations(): Promise<any> {
+        if (this._cachedIterations) {
+            console.log('Using cached iterations data');
+            return this._cachedIterations;
+        }
+
+        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations?api-version=${apiVersion}`;
+        
+        console.log('========== Getting PR Iterations ==========');
+        console.log(`Iterations API Endpoint: ${endpoint}`);
+        
+        const response = await fetch(endpoint, {
+            headers: {
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
+                'Content-Type': 'application/json'
+            },
+            agent: this._httpsAgent
+        });
+
+        if (!response.ok) {
+            console.error(`Failed to get PR iterations: ${response.status} ${response.statusText}`);
+            const errorText = await response.text();
+            console.error('Iterations API Error Response:', errorText);
+            return null;
+        }
+
+        const iterations = await response.json();
+        console.log('Iterations Response:', JSON.stringify(iterations, null, 2));
+        
+        // Cache the iterations data
+        this._cachedIterations = iterations;
+        return iterations;
+    }
+
+    // Method to get changeTrackingId for a specific file
+    private getFileChangeTrackingId(iterations: any, filePath: string): number {
+        console.log('========== Getting File ChangeTrackingId ==========');
+        console.log(`Looking for file: "${filePath}"`);
+        
+        if (!iterations?.value || iterations.value.length === 0) {
+            console.log('No iterations found, defaulting to changeTrackingId: 1');
+            return 1;
+        }
+
+        // Get the latest iteration (highest id)
+        const latestIteration = iterations.value.reduce((latest: any, current: any) => 
+            current.id > latest.id ? current : latest
+        );
+        
+        console.log(`Latest iteration ID: ${latestIteration.id}`);
+        
+        // Look for the file in the iteration changes
+        if (latestIteration.changes) {
+            console.log(`Searching through ${latestIteration.changes.length} changes in latest iteration`);
+            
+            for (const change of latestIteration.changes) {
+                const changePath = change.item?.path;
+                console.log(`Checking change: path="${changePath}", changeTrackingId=${change.changeTrackingId}`);
+                
+                if (changePath === filePath) {
+                    console.log(`Found matching file! Using changeTrackingId: ${change.changeTrackingId}`);
+                    return change.changeTrackingId;
+                }
+            }
+        }
+
+        // If file not found in changes, try to find it in any iteration
+        console.log('File not found in latest iteration, checking all iterations...');
+        for (const iteration of iterations.value) {
+            if (iteration.changes) {
+                for (const change of iteration.changes) {
+                    if (change.item?.path === filePath) {
+                        console.log(`Found file in iteration ${iteration.id}, using changeTrackingId: ${change.changeTrackingId}`);
+                        return change.changeTrackingId;
+                    }
+                }
+            }
+        }
+
+        // Fallback: use the latest iteration ID
+        const fallbackId = latestIteration.id;
+        console.log(`File not found in any iteration changes, using fallback changeTrackingId: ${fallbackId}`);
+        return fallbackId;
+    }
+
     public async AddComment(fileName: string, comment: string, lineNumber?: number): Promise<boolean> {
         try {
             console.log('========== Start AddComment ==========');
@@ -85,6 +172,20 @@ export class PullRequest {
             const currentIteration = prDetails.iteration?.id ?? 1;
             console.log(`Current PR iteration: ${currentIteration}`);
 
+            // Get iterations to find the correct changeTrackingId for the file
+            let fileChangeTrackingId = 1; // Default fallback
+            if (fileName.length > 0) {
+                const normalizedFilePath = fileName.startsWith('/') ? fileName : `/${fileName}`;
+                const iterations = await this.getPullRequestIterations();
+                if (iterations) {
+                    fileChangeTrackingId = this.getFileChangeTrackingId(iterations, normalizedFilePath);
+                } else {
+                    console.log('Failed to get iterations, using default changeTrackingId: 1');
+                }
+            } else {
+                console.log('No file specified, using default changeTrackingId: 1 for general comment');
+            }
+
             let body: any = {
                 id: -1,
                 comments: [
@@ -107,10 +208,10 @@ export class PullRequest {
                     }
                 },
                 pullRequestThreadContext: {
-                    changeTrackingId: 1, // Tracking ID for change
+                    changeTrackingId: fileChangeTrackingId,
                     iterationContext: {
-                        firstComparingIteration: 1, // Version information for the comparison
-                        secondComparingIteration: 2 // Version information for the comparison
+                        firstComparingIteration: currentIteration,
+                        secondComparingIteration: currentIteration
                     }
                 }
         };
