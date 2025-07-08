@@ -25,35 +25,21 @@ export class PullRequest {
 
     private resolveRepositoryName(): string {
         const sourceUri = tl.getVariable('System.PullRequest.SourceRepositoryUri');
-        const fallback = tl.getVariable('Build.Repository.Name');
         console.log('Repository Source URI:', sourceUri);
-        console.log('Repository Fallback Name:', fallback);
         
-        // Try to get repository ID first
-        const repoId = tl.getVariable('Build.Repository.ID');
-        if (repoId) {
-            console.log('Using Repository ID:', repoId);
-            return repoId;
-        }
-        
-        // If no ID, try to extract from source URI
         if (sourceUri) {
-            // Try to match repository ID pattern first
-            const repoIdMatch = sourceUri.match(/repositories\/([^\/]+)/);
-            if (repoIdMatch) {
-                console.log('Extracted Repository ID from URI:', repoIdMatch[1]);
-                return repoIdMatch[1];
-            }
-            
-            // Fallback to repository name pattern
-            const repoNameMatch = sourceUri.match(/_git\/([^/]+)$/);
+            // Extract the repository name from the _git/ part
+            const repoNameMatch = sourceUri.match(/_git\/([^/?]+)/);
             if (repoNameMatch) {
-                console.log('Extracted Repository Name from URI:', repoNameMatch[1]);
-                return repoNameMatch[1];
+                const repoName = repoNameMatch[1];
+                console.log('Using repository name from source URI:', repoName);
+                return repoName;
             }
         }
         
-        console.log('Using fallback Repository Name:', fallback);
+        // Fallback to Build.Repository.Name
+        const fallback = tl.getVariable('Build.Repository.Name');
+        console.log('Using fallback repository name:', fallback);
         return fallback!;
     }
 
