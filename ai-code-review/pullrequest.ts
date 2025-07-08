@@ -2,6 +2,8 @@ import * as tl from "azure-pipelines-task-lib/task";
 import { Agent } from "https";
 import fetch from 'node-fetch';
 
+const apiVersion = '7.1';
+
 export class PullRequest {
     private readonly _httpsAgent: Agent;
 
@@ -38,23 +40,14 @@ export class PullRequest {
         }
 
         // Body of the request for adding a comment
-        let body = {
+        let body: any = {
             comments: [
                 {
                     content: comment, // Content of the comment
                     commentType: 2 // Type of the comment (2 indicates a suggestion)
                 }
             ],
-
             status: 1, // Status of the thread (1 means active)
-            // Thread context now uses rightFileStart and rightFileEnd for precise location
-            threadContext: fileName.length > 0 ? {
-                filePath: fileName,
-                ...(lineNumber !== undefined && {
-                    rightFileStart: { line: lineNumber, offset: 1 },
-                    rightFileEnd: { line: lineNumber, offset: 1 }
-                })
-            } : null,
             pullRequestThreadContext: {
                 changeTrackingId: 1, // Tracking ID for change
                 iterationContext: {
@@ -64,7 +57,23 @@ export class PullRequest {
             }
         };
 
-        let endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=7.0`;
+        // Only add threadContext if we have a specific file to comment on
+        if (fileName.length > 0) {
+            body.threadContext = {
+                filePath: fileName,
+                ...(lineNumber !== undefined && {
+                    rightFileStart: { line: lineNumber, offset: 1 },
+                    rightFileEnd: { line: lineNumber, offset: 1 }
+                })
+            };
+            // Debug logging to see what's being sent
+            console.debug(`Adding comment to file '${fileName}' at line ${lineNumber ?? 'N/A'}`);
+            console.debug(`threadContext:`, JSON.stringify(body.threadContext, null, 2));
+        } else {
+            console.debug(`Adding general PR comment (no specific file)`);
+        }
+
+        let endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=${apiVersion}`;
 
         // Sending POST request to add the comment
         const response = await fetch(endpoint, {
@@ -92,7 +101,7 @@ export class PullRequest {
     // Method to delete a specific comment in a thread
     public async DeleteComment(thread: any, comment: any): Promise<boolean> {
         // Constructing the URL for deleting the comment
-        let removeCommentUrl = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments/${comment.id}?api-version=5.1`;
+        let removeCommentUrl = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments/${comment.id}?api-version=${apiVersion}`;
 
         // Sending DELETE request to remove the comment
         let response = await fetch(removeCommentUrl, {
@@ -135,7 +144,7 @@ export class PullRequest {
     // Method to retrieve all threads associated with the pull request
     public async GetThreads(): Promise<never[]> {
         // Constructing endpoint to get threads
-        let threadsEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=5.1`;
+        let threadsEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=${apiVersion}`;
 
         // Sending request to retrieve threads
         let threadsResponse = await fetch(threadsEndpoint, {
@@ -158,7 +167,7 @@ export class PullRequest {
     // Method to get comments from a specific thread
     public async GetComments(thread: any): Promise<any> {
         // Constructing endpoint to get comments for a thread
-        let commentsEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments?api-version=5.1`;
+        let commentsEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments?api-version=${apiVersion}`;
 
         // Sending request to retrieve comments
         let commentsResponse = await fetch(commentsEndpoint, {
