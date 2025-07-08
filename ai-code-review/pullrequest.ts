@@ -70,7 +70,7 @@ export class PullRequest {
             return this._cachedIterations;
         }
 
-        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations?api-version=${apiVersion}`;
+        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations?api-version=${apiVersion}&includeCommits=true`;
         
         console.log('========== Getting PR Iterations ==========');
         console.log(`Iterations API Endpoint: ${endpoint}`);
@@ -91,11 +91,93 @@ export class PullRequest {
         }
 
         const iterations = await response.json();
-        console.log('Iterations Response:', JSON.stringify(iterations, null, 2));
+        console.log('========== Raw Iterations Response ==========');
+        console.log('Full Response:', JSON.stringify(iterations, null, 2));
+        
+        if (iterations.value && iterations.value.length > 0) {
+            console.log(`Found ${iterations.value.length} iterations`);
+            iterations.value.forEach((iteration: any, index: number) => {
+                console.log(`Iteration ${index + 1}:`, {
+                    id: iteration.id,
+                    hasChanges: !!iteration.changes,
+                    changesCount: iteration.changes?.length || 0,
+                    description: iteration.description || 'No description'
+                });
+                
+                if (iteration.changes && iteration.changes.length > 0) {
+                    console.log(`  Changes in iteration ${iteration.id}:`);
+                    iteration.changes.forEach((change: any, changeIndex: number) => {
+                        console.log(`    Change ${changeIndex + 1}:`, {
+                            changeTrackingId: change.changeTrackingId,
+                            path: change.item?.path,
+                            changeType: change.changeType
+                        });
+                    });
+                } else {
+                    console.log(`  No changes found in iteration ${iteration.id}`);
+                }
+            });
+        } else {
+            console.log('No iterations found in response');
+        }
         
         // Cache the iterations data
         this._cachedIterations = iterations;
+        
+        // Always fetch changes separately since iterations response doesn't include them
+        if (iterations.value && iterations.value.length > 0) {
+            console.log('Fetching changes for all iterations since they are not included in iterations response...');
+            await this.fetchIterationChanges(iterations);
+        }
+        
         return iterations;
+    }
+
+    // Method to fetch changes for each iteration separately
+    private async fetchIterationChanges(iterations: any): Promise<void> {
+        if (!iterations.value) return;
+
+        for (const iteration of iterations.value) {
+            try {
+                // Use the correct endpoint format for iteration changes
+                const changesEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations/${iteration.id}/changes?api-version=6.0`;
+                console.log(`Fetching changes for iteration ${iteration.id}: ${changesEndpoint}`);
+                
+                const response = await fetch(changesEndpoint, {
+                    headers: {
+                        'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
+                        'Content-Type': 'application/json'
+                    },
+                    agent: this._httpsAgent
+                });
+
+                if (response.ok) {
+                    const changesData = await response.json();
+                    console.log(`========== Changes Response for Iteration ${iteration.id} ==========`);
+                    console.log('Full Changes Response:', JSON.stringify(changesData, null, 2));
+                    
+                    // The response structure might be different - let's check for various possible structures
+                    if (changesData.changeEntries) {
+                        iteration.changes = changesData.changeEntries;
+                        console.log(`Added ${changesData.changeEntries.length} changes from changeEntries to iteration ${iteration.id}`);
+                    } else if (changesData.value) {
+                        iteration.changes = changesData.value;
+                        console.log(`Added ${changesData.value.length} changes from value to iteration ${iteration.id}`);
+                    } else if (Array.isArray(changesData)) {
+                        iteration.changes = changesData;
+                        console.log(`Added ${changesData.length} changes from array to iteration ${iteration.id}`);
+                    } else {
+                        console.log(`Unknown changes response structure for iteration ${iteration.id}`);
+                    }
+                } else {
+                    const errorText = await response.text();
+                    console.error(`Failed to fetch changes for iteration ${iteration.id}: ${response.status} ${response.statusText}`);
+                    console.error(`Error response:`, errorText);
+                }
+            } catch (error) {
+                console.error(`Error fetching changes for iteration ${iteration.id}:`, error);
+            }
+        }
     }
 
     // Method to get changeTrackingId for a specific file
