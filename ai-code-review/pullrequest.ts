@@ -63,7 +63,6 @@ export class PullRequest {
             };
             // Debug logging to see what's being sent
             console.debug(`Adding comment to file '${fileName}' at line ${lineNumber ?? 'N/A'}`);
-            console.debug(`threadContext:`, JSON.stringify(body.threadContext, null, 2));
         } else {
             console.debug(`Adding general PR comment (no specific file)`);
         }
