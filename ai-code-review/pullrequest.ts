@@ -72,10 +72,6 @@ export class PullRequest {
 
         let endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=${apiVersion}`;
 
-        // Enhanced debug logging
-        console.debug(`API Endpoint: ${endpoint}`);
-        console.debug(`Request body:`, JSON.stringify(body, null, 2));
-
         // Sending POST request to add the comment
         const response = await fetch(endpoint, {
             method: 'POST',
@@ -87,9 +83,6 @@ export class PullRequest {
             agent: this._httpsAgent // Use the HTTPS agent
         });
 
-        // Enhanced response logging
-        console.debug(`Response status: ${response.status} ${response.statusText}`);
-        
         if (!response.ok) {
             const responseText = await response.text();
             console.error(`Response body: ${responseText}`);
