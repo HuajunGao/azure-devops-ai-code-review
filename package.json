@@ -1,6 +1,6 @@
 {
   "name": "azure-devops-ai-code-review",
-  "version": "1.0.48",
+  "version": "1.0.49",
   "description": "AI code review extension for Azure DevOps using Azure OpenAI services",
   "main": "main.js",
   "scripts": {
