@@ -7,6 +7,7 @@ export class ChatCompletion {
     private readonly baseReviewCriteria: string = ''; // Shared criteria for both summary and line review
     private readonly summarySystemPrompt: string = ''; // System prompt for summary generation
     private readonly lineReviewSystemPrompt: string = ''; // System prompt for line-by-line review
+    private readonly diffFormatDescription: string = ''; // Shared description of the numbered diff format
     modelTemperature: number = 1.0; // Model Temperature
     modelTop_p: number = 1.0; // Model Top_p
 
@@ -25,6 +26,23 @@ export class ChatCompletion {
         this.modelTop_p = modelTop_p;
         this.modelTemperature = modelTemperature;
 
+        // Shared description of the enhanced numbered diff format
+        this.diffFormatDescription = `The diff input is formatted with precise line numbers from the new file version:
+
+        Format explanation:
+        - Numbers at the start are the exact line numbers from the new version of the file
+        - Lines with '+' are additions (new code)
+        - Lines with '-' are deletions (removed code)  
+        - Lines with spaces are context/unchanged lines
+        - Example format:
+          41   const threshold = 10;
+          42 - if (value > 10) {
+          42 + if (value > threshold) {
+          43 + console.log("Too high");
+          44   return value;
+        
+        This format provides exact line numbers for precise commenting and analysis.`;
+
         // Create shared review criteria that both functions will use
         this.baseReviewCriteria = `Focus on the following areas:
         ${checkForBugs ? '- If there are any bugs, highlight them' : ''}
@@ -38,12 +56,12 @@ export class ChatCompletion {
         - If you have no specific instructions for a certain topic, then do not mention the topic at all
         - If you have no instructions for code then respond with NO_COMMENT only, otherwise provide your instructions`;
 
-        // Summary system prompt
+        // Summary system prompt with shared diff format description
         this.summarySystemPrompt = `You are a code reviewer. Generate a concise summary of code changes in markdown format.
         
         ${this.baseReviewCriteria}
         
-        You are provided with code changes (diffs) in a unidiff format.
+        ${this.diffFormatDescription}
         
         The response should be in markdown format:
         - Use bullet points if you have multiple comments. Utilize emojis to make your comments more engaging
@@ -56,7 +74,7 @@ export class ChatCompletion {
         - Potential impact
         - Overall assessment based on the review criteria above`;
 
-        // Line-by-line review system prompt
+        // Line-by-line review system prompt with JSON response format and shared diff description
         this.lineReviewSystemPrompt = `You are a code reviewer. Based on the provided summary context, generate specific line-by-line comments for CRITICAL ISSUES ONLY.
         
         ${this.baseReviewCriteria}
@@ -73,13 +91,25 @@ export class ChatCompletion {
         - Non-critical suggestions
         - Code that is working correctly but could be slightly optimized
         
-        Format each comment as: "Line X: [specific comment about that critical issue]"
-        If no critical issues are found, respond with "NO_CRITICAL_ISSUES"
+        ${this.diffFormatDescription}
+        
+        RESPONSE FORMAT: Return your response as a JSON object with this structure:
+        {
+          "comments": [
+            {
+              "lineNumber": 42,
+              "comment": "Description of the critical issue found on this line"
+            }
+          ]
+        }
+        
+        If no critical issues are found, return: {"comments": []}
+        
         Ensure your line comments focus only on the most important problems that must be addressed.`;
 
         // If there are multiple files, append specific instructions for tabulated comments
         if (numberOfFilesToReview > 1) {
-            this.baseReviewCriteria += `
+            this.summarySystemPrompt += `
         Create table that lists the files and their respective comments. For example:
 
         Summary of changes: ...
@@ -171,18 +201,33 @@ export class ChatCompletion {
         let comments: { fileName: string, lineNumber: number, comment: string }[] = [];
         const responseContent = reviewResponse.choices[0].message.content ?? '';
 
-        // Regex to match "Line X: comment" format
-        const lineCommentRegex = /Line (\d+): (.+?)(?=\n|$)/g;
-        let match;
+        try {
+            // Try to parse as JSON first
+            const jsonResponse = JSON.parse(responseContent);
+            if (jsonResponse.comments && Array.isArray(jsonResponse.comments)) {
+                comments = jsonResponse.comments.map((item: any) => ({
+                    fileName,
+                    lineNumber: parseInt(item.lineNumber),
+                    comment: item.comment
+                }));
+            }
+        } catch (jsonError) {
+            // Fallback to regex parsing if JSON parsing fails
+            console.warn(`JSON parsing failed for ${fileName}, falling back to regex parsing: ${jsonError}`);
+            
+            // Regex to match "Line X: comment" format
+            const lineCommentRegex = /Line (\d+): (.+?)(?=\n|$)/g;
+            let match;
 
-        while ((match = lineCommentRegex.exec(responseContent)) !== null) {
-            const lineNumber = parseInt(match[1]);
-            const comment = match[2].trim();
-            comments.push({
-                fileName,
-                lineNumber,
-                comment
-            });
+            while ((match = lineCommentRegex.exec(responseContent)) !== null) {
+                const lineNumber = parseInt(match[1]);
+                const comment = match[2].trim();
+                comments.push({
+                    fileName,
+                    lineNumber,
+                    comment
+                });
+            }
         }
 
         return {

@@ -105,10 +105,11 @@ export class Repository {
      * Returns a unified diff format that shows added, removed, and modified lines with context.
      *
      * @param fileName - The name of the file to retrieve the diff for.
+     * @param contextLines - Number of context lines to include (default: 5)
      * @returns A promise that resolves to the diff output of the specified file in unified format.
      * @throws Error if the file doesn't exist or git operations fail.
      */
-    public async GetDiff(fileName: string): Promise<string> {
+    public async GetDiff(fileName: string, contextLines: number = 5): Promise<string> {
         try {
             // Obtain the name of the target branch
             const targetBranch = this.GetTargetBranch();
@@ -116,7 +117,7 @@ export class Repository {
             // Get the diff of the specified file with enhanced options for better AI analysis
             const diff = await this._repository.diff([
                 targetBranch,
-                '--unified=5',        // Provide 5 lines of context (instead of default 3)
+                `--unified=${contextLines}`, // Customizable context lines
                 '--no-prefix',        // Remove a/ and b/ prefixes for cleaner output
                 '--text',             // Treat all files as text (avoid binary detection issues)
                 '--ignore-space-at-eol', // Ignore whitespace at end of lines
@@ -142,10 +143,12 @@ export class Repository {
      * This version provides more context and structured information for AI processing.
      *
      * @param fileName - The name of the file to retrieve the diff for.
+     * @param contextLines - Number of context lines to include (default: 5)
      * @returns A promise that resolves to an enhanced diff with line number information.
      */
-    public async GetEnhancedDiff(fileName: string): Promise<{
+    public async GetEnhancedDiff(fileName: string, contextLines: number = 5): Promise<{
         diff: string;
+        numberedDiff: string[];
         addedLines: { lineNumber: number; content: string }[];
         removedLines: { lineNumber: number; content: string }[];
         modifiedLines: { oldLineNumber: number; newLineNumber: number; oldContent: string; newContent: string }[];
@@ -156,18 +159,20 @@ export class Repository {
             // Get detailed diff with line numbers
             const diff = await this._repository.diff([
                 targetBranch,
-                '--unified=3',
+                `--unified=${contextLines}`,
                 '--no-prefix',
                 '--text',
                 '--',
                 fileName
             ]);
 
-            // Parse the diff to extract line-level information
+            // Parse the diff to extract line-level information and generate numbered diff
             const parsedDiff = this.parseDiffForLineNumbers(diff);
+            const numberedDiff = this.generateNumberedDiff(diff);
 
             return {
                 diff: diff.trim(),
+                numberedDiff,
                 addedLines: parsedDiff.added,
                 removedLines: parsedDiff.removed,
                 modifiedLines: parsedDiff.modified
@@ -176,6 +181,7 @@ export class Repository {
             console.error(`Failed to get enhanced diff for file ${fileName}: ${error}`);
             return {
                 diff: '',
+                numberedDiff: [],
                 addedLines: [],
                 removedLines: [],
                 modifiedLines: []
@@ -213,6 +219,12 @@ export class Repository {
                 continue;
             }
 
+            // Skip metadata lines
+            if (line.startsWith('diff --git') || line.startsWith('index ') || 
+                line.startsWith('+++') || line.startsWith('---')) {
+                continue;
+            }
+
             // Process line changes
             if (line.startsWith('+') && !line.startsWith('+++')) {
                 // Added line
@@ -236,6 +248,62 @@ export class Repository {
         }
 
         return { added, removed, modified };
+    }
+
+    /**
+     * Generates a numbered diff with exact line numbers from the new version of the file.
+     * This creates a clean, AI-reviewable diff block with accurate line numbering.
+     *
+     * @param diff - The unified diff string to parse.
+     * @returns An array of strings with line numbers and content formatted for AI review.
+     */
+    private generateNumberedDiff(diff: string): string[] {
+        const lines = diff.split('\n');
+        const numberedDiff: string[] = [];
+        
+        let oldLine = 0;
+        let newLine = 0;
+
+        for (const line of lines) {
+            // Parse hunk headers like @@ -a,b +c,d @@
+            const hunkRegex = /^@@ -(\d+),?\d* \+(\d+),?\d* @@/;
+            const hunkMatch = hunkRegex.exec(line);
+            
+            if (hunkMatch) {
+                oldLine = parseInt(hunkMatch[1]);
+                newLine = parseInt(hunkMatch[2]);
+                // Add hunk header to output for context
+                numberedDiff.push(line);
+                continue;
+            }
+
+            // Skip metadata lines (diff --git, index, ---, +++)
+            if (line.startsWith('diff --git') || line.startsWith('index ') || 
+                line.startsWith('+++') || line.startsWith('---')) {
+                continue;
+            }
+
+            // Process actual diff lines
+            if (line.startsWith('+') && !line.startsWith('+++')) {
+                // Addition: use new line number
+                const content = line.substring(1); // Remove the + prefix
+                numberedDiff.push(`${newLine} +${content}`);
+                newLine++;
+            } else if (line.startsWith('-') && !line.startsWith('---')) {
+                // Deletion: use old line number
+                const content = line.substring(1); // Remove the - prefix
+                numberedDiff.push(`${oldLine} -${content}`);
+                oldLine++;
+            } else if (line.startsWith(' ')) {
+                // Context line: use new line number, increment both counters
+                const content = line.substring(1); // Remove the space prefix
+                numberedDiff.push(`${newLine}  ${content}`);
+                oldLine++;
+                newLine++;
+            }
+        }
+
+        return numberedDiff;
     }
 
     /**

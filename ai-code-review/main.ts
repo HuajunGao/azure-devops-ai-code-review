@@ -114,38 +114,40 @@ export class Main {
         let promptTokensTotal = 0;
         let completionTokensTotal = 0;
 
-        // Approach 1: Generate summary-only review for all files combined
-        console.info('Generating summary for all files combined...');
-        let fullDiff = '';
+        // Approach 1: Generate summary-only review for all files combined using enhanced diff
+        console.info('Generating summary for all files combined using enhanced numbered diff...');
+        let fullNumberedDiff = '';
         
         try {
-            // Build the full diff from all files
+            // Build the full numbered diff from all files using enhanced diff
             for (const fileToReview of filesToReview) {
-                const diff = await this._repository.GetDiff(fileToReview);
-                if (diff && diff.trim().length > 0) {
-                    fullDiff += `\n\n--- ${fileToReview} ---\n${diff}`;
+                const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
+                if (enhancedDiff.numberedDiff && enhancedDiff.numberedDiff.length > 0) {
+                    const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
+                    fullNumberedDiff += `\n\n--- ${fileToReview} ---\n${numberedDiffText}`;
+                    console.info(`Added enhanced diff for ${fileToReview}: ${enhancedDiff.addedLines.length} additions, ${enhancedDiff.removedLines.length} deletions`);
                 } else {
-                    console.warn(`No diff content found for file: ${fileToReview}`);
+                    console.warn(`No enhanced diff content found for file: ${fileToReview}`);
                 }
             }
 
             // Check if we have any diff content to review
-            if (!fullDiff || fullDiff.trim().length === 0) {
+            if (!fullNumberedDiff || fullNumberedDiff.trim().length === 0) {
                 console.info("No diff content found in any files.");
                 tl.setResult(tl.TaskResult.Skipped, "No code changes to review.");
                 return;
             }
 
         } catch (error) {
-            console.error(`Error building full diff: ${error}`);
-            tl.setResult(tl.TaskResult.Failed, `Failed to retrieve file diffs: ${error}`);
+            console.error(`Error building full enhanced diff: ${error}`);
+            tl.setResult(tl.TaskResult.Failed, `Failed to retrieve enhanced file diffs: ${error}`);
             return;
         }
 
-        // Generate summary for the full diff
+        // Generate summary for the full enhanced diff
         let summaryResult;
         try {
-            summaryResult = await this._chatCompletion.GenerateSummary(fullDiff, 'Full Diff');
+            summaryResult = await this._chatCompletion.GenerateSummary(fullNumberedDiff, 'Full Enhanced Diff');
             promptTokensTotal += summaryResult.promptTokens;
             completionTokensTotal += summaryResult.completionTokens;
         } catch (error) {
@@ -195,10 +197,13 @@ export class Main {
                     // Log enhanced diff insights for debugging
                     console.info(`Enhanced diff analysis for ${fileToReview}: ${enhancedDiff.addedLines.length} additions, ${enhancedDiff.removedLines.length} deletions`);
 
+                    // Use the numbered diff for better AI analysis
+                    const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
+
                     // Generate line-by-line comments using both the summary context and enhanced diff data
                     console.info(`Processing line-by-line review for file: ${fileToReview}`);
                     const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(
-                        enhancedDiff.diff, 
+                        numberedDiffText, 
                         summaryResult.summary, 
                         fileToReview
                     );
