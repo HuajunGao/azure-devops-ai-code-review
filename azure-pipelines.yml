@@ -36,13 +36,18 @@ steps:
     git config --global user.email "pipeline@azure-devops.com"
     git config --global user.name "Azure DevOps Pipeline"
     
-    # Use our custom bump script (avoids npm version git issues)
-    npm run bump:patch
-
+    # Use our custom bump script and capture the new version cleanly
+    NEW_VERSION=$(npm run bump:patch --silent)
+    echo "New version: $NEW_VERSION"
+    
     # Commit and push the version changes back to repo
     git add .
-    git commit -m "Auto-increment version [skip ci]" || echo "No changes to commit"
-    git push origin HEAD:$(Build.SourceBranchName)
+    git commit -m "Auto-increment version to v$NEW_VERSION [skip ci]" || echo "No changes to commit"
+    
+    # Create a git tag for the new version (after the commit)
+    git tag "v$NEW_VERSION"
+    
+    git push origin HEAD:$(Build.SourceBranchName) --tags
   displayName: 'Auto-increment version and commit'
   
 

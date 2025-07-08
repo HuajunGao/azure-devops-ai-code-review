@@ -49,3 +49,6 @@ const { execSync } = require('child_process');
 execSync('node scripts/update-version.js', { stdio: 'inherit' });
 
 console.log(`✅ Version bumped from ${currentVersion} to ${newVersion}`);
+
+// Output the new version on a separate line for easy capture
+console.log(newVersion);

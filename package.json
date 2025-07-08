@@ -5,9 +5,6 @@
   "main": "main.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "version:patch": "npm version patch && node scripts/update-version.js",
-    "version:minor": "npm version minor && node scripts/update-version.js",
-    "version:major": "npm version major && node scripts/update-version.js",
     "bump:patch": "node scripts/bump-version.js patch",
     "bump:minor": "node scripts/bump-version.js minor",
     "bump:major": "node scripts/bump-version.js major",
