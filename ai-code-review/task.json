@@ -7,9 +7,9 @@
     "category": "Utility",
     "author": "Scalene AI Team",
     "version": {
-        "Major": 1,
+        "Major": 2,
         "Minor": 0,
-        "Patch": 51
+        "Patch": 0
     },
     "instanceNameFormat": "AI Code Review $(message)",
     "inputs": [
