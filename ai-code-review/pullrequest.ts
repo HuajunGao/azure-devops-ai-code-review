@@ -107,10 +107,10 @@ export class PullRequest {
                     }
                 },
                 pullRequestThreadContext: {
-                    changeTrackingId: 2,
+                    changeTrackingId: 1, // Tracking ID for change
                     iterationContext: {
-                        firstComparingIteration: currentIteration,
-                        secondComparingIteration: currentIteration
+                        firstComparingIteration: 1, // Version information for the comparison
+                        secondComparingIteration: 2 // Version information for the comparison
                     }
                 }
         };
