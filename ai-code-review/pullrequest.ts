@@ -26,75 +26,159 @@ export class PullRequest {
     private resolveRepositoryName(): string {
         const sourceUri = tl.getVariable('System.PullRequest.SourceRepositoryUri');
         const fallback = tl.getVariable('Build.Repository.Name');
-        const match = sourceUri?.match(/_git\/([^/]+)$/);
-        return match?.[1] ?? fallback!;
+        console.log('Repository Source URI:', sourceUri);
+        console.log('Repository Fallback Name:', fallback);
+        
+        // Try to get repository ID first
+        const repoId = tl.getVariable('Build.Repository.ID');
+        if (repoId) {
+            console.log('Using Repository ID:', repoId);
+            return repoId;
+        }
+        
+        // If no ID, try to extract from source URI
+        if (sourceUri) {
+            // Try to match repository ID pattern first
+            const repoIdMatch = sourceUri.match(/repositories\/([^\/]+)/);
+            if (repoIdMatch) {
+                console.log('Extracted Repository ID from URI:', repoIdMatch[1]);
+                return repoIdMatch[1];
+            }
+            
+            // Fallback to repository name pattern
+            const repoNameMatch = sourceUri.match(/_git\/([^/]+)$/);
+            if (repoNameMatch) {
+                console.log('Extracted Repository Name from URI:', repoNameMatch[1]);
+                return repoNameMatch[1];
+            }
+        }
+        
+        console.log('Using fallback Repository Name:', fallback);
+        return fallback!;
     }
 
     // Method to add a comment to a pull request
     public async AddComment(fileName: string, comment: string, lineNumber?: number): Promise<boolean> {
-        console.info(`Comment added to ${fileName}`); // Log the file name where the comment is added
+        console.log('========== Start AddComment ==========');
+        console.log(`Input fileName: "${fileName}"`);
+        console.log(`Input lineNumber: ${lineNumber}`);
+        console.log(`Input comment length: ${comment.length} characters`);
 
+        // Log source URI for debugging file path issues
+        const sourceUri = tl.getVariable('System.PullRequest.SourceRepositoryUri');
+        console.log('Source URI:', sourceUri);
+        
+        const now = new Date().toISOString();
+        
         // Body of the request for adding a comment
         let body: any = {
+            id: -1,
             comments: [
                 {
-                    content: comment, // Content of the comment
-                    commentType: 1 // Type of the comment (1 indicates a text comment, 2 indicates a suggestion)
+                    content: comment,
+                    commentType: 1
                 }
             ],
-            status: 1, // Status of the thread (1 means active)
+            status: 1,
+            lastUpdatedDate: now,
+            publishedDate: now,
+            properties: {
+                "Microsoft.TeamFoundation.Discussion.SupportsMarkdown": {
+                    "type": "System.Int32",
+                    "value": 1
+                },
+                "Microsoft.TeamFoundation.Discussion.UniqueID": {
+                    "type": "System.String",
+                    "value": `${Date.now()}-${Math.random().toString(36).substring(7)}`
+                }
+            },
             pullRequestThreadContext: {
-                changeTrackingId: 2, // Tracking ID for change (using 2 like in UI)
+                changeTrackingId: 2,
                 iterationContext: {
-                    firstComparingIteration: 1, // Version information for the comparison
-                    secondComparingIteration: 1 // Using same iteration like in UI
+                    firstComparingIteration: 1,
+                    secondComparingIteration: 1
                 }
             }
         };
 
         // Only add threadContext if we have a specific file to comment on
         if (fileName.length > 0) {
+            console.log('File name provided, adding threadContext');
             // Ensure file path starts with / like in the UI
             const normalizedFilePath = fileName.startsWith('/') ? fileName : `/${fileName}`;
+            console.log(`Original filePath: "${fileName}"`);
+            console.log(`Normalized filePath: "${normalizedFilePath}"`);
             
-            body.threadContext = {
+            const threadContext = {
                 filePath: normalizedFilePath,
                 ...(lineNumber !== undefined && {
                     rightFileStart: { line: lineNumber, offset: 1 },
                     rightFileEnd: { line: lineNumber, offset: 1 }
                 })
             };
-            // Debug logging to see what's being sent
-            console.debug(`Adding comment to file '${normalizedFilePath}' at line ${lineNumber ?? 'N/A'}`);
+            body.threadContext = threadContext;
+            
+            // Debug logging for thread context
+            console.log('Thread Context:', JSON.stringify(threadContext, null, 2));
         } else {
-            console.debug(`Adding general PR comment (no specific file)`);
+            console.log('No file name provided, creating general PR comment');
         }
 
         let endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=${apiVersion}`;
+
+        // Log endpoint and full request details
+        console.log('========== Request Details ==========');
+        console.log(`API Endpoint: ${endpoint}`);
+        console.log('Request Headers:', {
+            'Authorization': 'Bearer [token hidden]',
+            'Content-Type': 'application/json; charset=utf-8'
+        });
+        console.log('Request Body:', JSON.stringify(body, null, 2));
+        
+        // Log variables used in endpoint construction
+        console.log('========== Variables Used ==========');
+        console.log(`Collection URI: ${this._collectionUri}`);
+        console.log(`Team Project ID: ${this._teamProjectId}`);
+        console.log(`Repository Name: ${this._repositoryName}`);
+        console.log(`Pull Request ID: ${this._pullRequestId}`);
+        console.log(`API Version: ${apiVersion}`);
 
         // Sending POST request to add the comment
         const response = await fetch(endpoint, {
             method: 'POST',
             headers: {
-                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
-                'Content-Type': 'application/json; charset=utf-8' // Match UI content type
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
+                'Content-Type': 'application/json; charset=utf-8'
             },
-            body: JSON.stringify(body), // Stringify the body
-            agent: this._httpsAgent // Use the HTTPS agent
+            body: JSON.stringify(body),
+            agent: this._httpsAgent
         });
+
+        console.log('========== Response Details ==========');
+        console.log(`Response Status: ${response.status} ${response.statusText}`);
 
         if (!response.ok) {
             const responseText = await response.text();
-            console.error(`Response body: ${responseText}`);
+            console.error('Error Response Body:', responseText);
+            try {
+                // Try to parse error response as JSON for better formatting
+                const errorJson = JSON.parse(responseText);
+                console.error('Parsed Error Response:', JSON.stringify(errorJson, null, 2));
+            } catch (e) {
+                // If not JSON, leave as is
+                console.error('Raw Error Response:', responseText);
+            }
             
             if (response.status == 401) {
-                // If unauthorized, set the task result as failed, with instructions
                 tl.setResult(tl.TaskResult.Failed, "The Build Service must have 'Contribute to pull requests' access to the repository. See https://stackoverflow.com/a/57985733 for more information");
             }
-            tl.warning(`${response.status} ${response.statusText}: ${responseText}`); // Log a warning for other response errors            
+            tl.warning(`${response.status} ${response.statusText}: ${responseText}`);
         } else {
-            console.debug(`Success response`);
+            const responseJson = await response.json();
+            console.log('Success Response:', JSON.stringify(responseJson, null, 2));
         }
+        
+        console.log('========== End AddComment ==========\n');
 
         return response.ok; // Return the success status
     }
