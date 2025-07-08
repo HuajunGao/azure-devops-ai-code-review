@@ -34,11 +34,6 @@ export class PullRequest {
     public async AddComment(fileName: string, comment: string, lineNumber?: number): Promise<boolean> {
         console.info(`Comment added to ${fileName}`); // Log the file name where the comment is added
 
-        // Ensure file name starts with a '/'
-        if (!fileName.startsWith('/')) {
-            fileName = `/${fileName}`;
-        }
-
         // Body of the request for adding a comment
         let body: any = {
             comments: [
