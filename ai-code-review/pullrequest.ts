@@ -208,45 +208,91 @@ export class PullRequest {
 
     // Method to delete all comments made by the Build Service in the pull request
     public async DeleteComments() {
+        console.log('========== DeleteComments Start ==========');
+        
         // Getting the name of the collection from the collection URI
         let collectionName = this._collectionUri.replace('https://', '').replace('http://', '').split('/')[1];
-        let buildServiceName = `${tl.getVariable('System.TeamProject')} Build Service (${collectionName})`; // Construct build service name
+        let buildServiceName = `${tl.getVariable('System.TeamProject')} Build Service (${collectionName})`;
+        console.log(`Looking for comments from: ${buildServiceName}`);
 
         // Retrieve all threads in the pull request
+        console.log('Retrieving threads...');
         let threads = await this.GetThreads();
+        console.log(`Found ${threads.length} threads to process`);
 
         // Iterate through each thread to retrieve and delete comments
-        for (let thread of threads as any[]) {
+        for (let thread of threads) {
+            console.log(`Processing thread ID: ${thread?.id}`);
             let comments = await this.GetComments(thread);
+            
+            if (!comments?.value) {
+                console.log('No comments found in thread');
+                continue;
+            }
 
-            // Filter comments to find those authored by the Build Service and delete them
-            for (let comment of comments.value.filter((comment: any) => comment.author.displayName === buildServiceName) as any[]) {
+            const matchingComments = comments.value.filter((comment: any) => 
+                comment?.author?.displayName === buildServiceName
+            );
+            console.log(`Found ${matchingComments.length} comments to delete in thread`);
+
+            // Delete matching comments
+            for (let comment of matchingComments) {
+                console.log(`Deleting comment ID: ${comment.id}`);
                 await this.DeleteComment(thread, comment);
             }
         }
+        
+        console.log('========== DeleteComments End ==========');
     }
 
     // Method to retrieve all threads associated with the pull request
-    public async GetThreads(): Promise<never[]> {
+    public async GetThreads(): Promise<any[]> {
         // Constructing endpoint to get threads
         let threadsEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=${apiVersion}`;
+
+        console.log('========== GetThreads Details ==========');
+        console.log(`API Endpoint: ${threadsEndpoint}`);
+        console.log('Variables Used:');
+        console.log(`Collection URI: ${this._collectionUri}`);
+        console.log(`Team Project ID: ${this._teamProjectId}`);
+        console.log(`Repository Name: ${this._repositoryName}`);
+        console.log(`Pull Request ID: ${this._pullRequestId}`);
 
         // Sending request to retrieve threads
         let threadsResponse = await fetch(threadsEndpoint, {
             headers: {
-                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
                 'Content-Type': 'application/json'
             },
-            agent: this._httpsAgent // Use the HTTPS agent
+            agent: this._httpsAgent
         });
+
+        console.log(`Response Status: ${threadsResponse.status} ${threadsResponse.statusText}`);
 
         // Handle response status
         if (!threadsResponse.ok) {
-            tl.warning(`Failed to retrieve threads from url ${threadsEndpoint} the response was ${threadsResponse.statusText}`); // Log warning for retrieval failure
+            const errorText = await threadsResponse.text();
+            console.error('Error Response:', errorText);
+            tl.warning(`Failed to retrieve threads from url ${threadsEndpoint} the response was ${threadsResponse.statusText}`);
+            return []; // Return empty array on error
         }
 
-        let threads = await threadsResponse.json(); // Parse the response as JSON
-        return threads.value.filter((thread: any) => thread.threadContext !== null); // Return threads that have a context
+        try {
+            const threads = await threadsResponse.json();
+            console.log(`Retrieved ${threads.value?.length ?? 0} threads`);
+            
+            if (!threads.value) {
+                console.log('No threads found in response');
+                return [];
+            }
+
+            const filteredThreads = threads.value.filter((thread: any) => thread.threadContext !== null);
+            console.log(`Found ${filteredThreads.length} threads with context`);
+            return filteredThreads;
+        } catch (error) {
+            console.error('Error parsing threads response:', error);
+            return [];
+        }
     }
 
     // Method to get comments from a specific thread
