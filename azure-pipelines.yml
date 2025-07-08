@@ -36,8 +36,9 @@ steps:
     git config --global user.email "pipeline@azure-devops.com"
     git config --global user.name "Azure DevOps Pipeline"
     
-    # Use our custom bump script and capture the new version cleanly
-    NEW_VERSION=$(npm run bump:patch --silent)
+    # Run the bump script and capture only the last line (the version number)
+    npm run bump:patch --silent > /tmp/bump_output.txt 2>&1
+    NEW_VERSION=$(tail -n 1 /tmp/bump_output.txt | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
     echo "New version: $NEW_VERSION"
     
     # Commit and push the version changes back to repo
