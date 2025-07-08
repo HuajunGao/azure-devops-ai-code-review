@@ -2,7 +2,7 @@ import * as tl from "azure-pipelines-task-lib/task";
 import { Agent } from "https";
 import fetch from 'node-fetch';
 
-const apiVersion = '7.1';
+const apiVersion = '5.0-preview.1';
 
 export class PullRequest {
     private readonly _httpsAgent: Agent;
@@ -39,54 +39,69 @@ export class PullRequest {
             comments: [
                 {
                     content: comment, // Content of the comment
-                    commentType: 2 // Type of the comment (2 indicates a suggestion)
+                    commentType: 1 // Type of the comment (1 indicates a text comment, 2 indicates a suggestion)
                 }
             ],
             status: 1, // Status of the thread (1 means active)
             pullRequestThreadContext: {
-                changeTrackingId: 1, // Tracking ID for change
+                changeTrackingId: 2, // Tracking ID for change (using 2 like in UI)
                 iterationContext: {
                     firstComparingIteration: 1, // Version information for the comparison
-                    secondComparingIteration: 2 // Version information for the comparison
+                    secondComparingIteration: 1 // Using same iteration like in UI
                 }
             }
         };
 
         // Only add threadContext if we have a specific file to comment on
         if (fileName.length > 0) {
+            // Ensure file path starts with / like in the UI
+            const normalizedFilePath = fileName.startsWith('/') ? fileName : `/${fileName}`;
+            
             body.threadContext = {
-                filePath: fileName,
+                filePath: normalizedFilePath,
                 ...(lineNumber !== undefined && {
                     rightFileStart: { line: lineNumber, offset: 1 },
                     rightFileEnd: { line: lineNumber, offset: 1 }
                 })
             };
             // Debug logging to see what's being sent
-            console.debug(`Adding comment to file '${fileName}' at line ${lineNumber ?? 'N/A'}`);
+            console.debug(`Adding comment to file '${normalizedFilePath}' at line ${lineNumber ?? 'N/A'}`);
         } else {
             console.debug(`Adding general PR comment (no specific file)`);
         }
 
         let endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=${apiVersion}`;
 
+        // Enhanced debug logging
+        console.debug(`API Endpoint: ${endpoint}`);
+        console.debug(`Request body:`, JSON.stringify(body, null, 2));
+
         // Sending POST request to add the comment
         const response = await fetch(endpoint, {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json; charset=utf-8' // Match UI content type
             },
             body: JSON.stringify(body), // Stringify the body
             agent: this._httpsAgent // Use the HTTPS agent
         });
 
-        // Handle response status
+        // Enhanced response logging
+        console.debug(`Response status: ${response.status} ${response.statusText}`);
+        
         if (!response.ok) {
+            const responseText = await response.text();
+            console.error(`Response body: ${responseText}`);
+            
             if (response.status == 401) {
                 // If unauthorized, set the task result as failed, with instructions
                 tl.setResult(tl.TaskResult.Failed, "The Build Service must have 'Contribute to pull requests' access to the repository. See https://stackoverflow.com/a/57985733 for more information");
             }
-            tl.warning(response.statusText); // Log a warning for other response errors            
+            tl.warning(`${response.status} ${response.statusText}: ${responseText}`); // Log a warning for other response errors            
+        } else {
+            const responseData = await response.json();
+            console.debug(`Success response:`, JSON.stringify(responseData, null, 2));
         }
 
         return response.ok; // Return the success status
