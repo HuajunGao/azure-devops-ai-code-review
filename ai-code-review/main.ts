@@ -156,26 +156,6 @@ export class Main {
             return;
         }
 
-        // Prepare and add the summary comment
-        let comment = summaryResult.summary;
-        if (addCostToComments) {
-            // Calculate cost for tokens and add to the comment
-            const promptTokensCost = promptTokensTotal * (promptTokensPricePerMillionTokens / 1000000);
-            const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
-            const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
-            comment += `\n\n💰 _It cost $${totalCostString} to create this review_`;
-            comment += `\n🤖 _Model used: ${modelUsed}_`;
-            comment += `\n✅ _Extension version: ${extensionVersion}_`;
-        }
-
-        // Add comment for the full diff review
-        if (summaryResult.summary && summaryResult.summary.indexOf('NO_COMMENT') < 0) {
-            console.info(`Completed summary review for ${filesToReview.length} files`);
-            await this._pullRequest.AddComment("", comment); // Add full diff summary comment
-        } else {
-            console.info(`No comments for full diff summary`);
-        }
-
         // If the enableLineByLineReview option is enabled, do line-by-line reviews
         if (enableLineByLineReview) {
             // Approach 2: Generate line-by-line review for each file individually using the enhanced diff with precise line targeting
@@ -281,6 +261,28 @@ export class Main {
             console.info(`💵 Input Tokens Cost       : ${promptTokensCost.toFixed(6)} $`);
             console.info(`💵 Output Tokens Cost      : ${completionTokensCost.toFixed(6)} $`);
             console.info(`💰 Total Cost              : ${totalCostString} $`);
+        }
+
+        // Prepare and add the summary comment
+        let comment = summaryResult.summary;
+        if (addCostToComments) {
+            // Calculate cost for tokens and add to the comment
+            const promptTokensCost = promptTokensTotal * (promptTokensPricePerMillionTokens / 1000000);
+            const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
+            const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
+            comment += `\n\n💰 _It cost $${totalCostString} to create this review_`;
+            comment += `\n💵 Input Tokens: ${promptTokensTotal} (${promptTokensCost.toFixed(6)} $)`;
+            comment += `\n💵 Output Tokens: ${completionTokensTotal} (${completionTokensCost.toFixed(6)} $)`;
+            comment += `\n🤖 _Model used: ${modelUsed}_`;
+            comment += `\n✅ _Extension version: ${extensionVersion}_`;
+        }
+
+        // Add comment for the full diff review
+        if (summaryResult.summary && summaryResult.summary.indexOf('NO_COMMENT') < 0) {
+            console.info(`Completed summary review for ${filesToReview.length} files`);
+            await this._pullRequest.AddComment("", comment); // Add full diff summary comment
+        } else {
+            console.info(`No comments for full diff summary`);
         }
 
         // Set the final result of the task as successful
