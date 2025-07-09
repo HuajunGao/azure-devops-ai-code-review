@@ -76,12 +76,9 @@ export class Repository {
         let filesToReview = files.filter((file: string) => !binaryExtensions.includes(file.slice((file.lastIndexOf(".") - 1 >>> 0) + 2)));
 
         if (fileExtensions) {
-            console.log(`File extensions specified: ${fileExtensions}`);
             // Include only files that match specified extensions
             let fileExtensionsToInclude = fileExtensions.trim().split(',');
             filesToReview = filesToReview.filter((file: string) => fileExtensionsToInclude.includes(file.substring(file.lastIndexOf('.'))));
-        } else {
-            console.log('No file extensions specified. All files will be reviewed.');
         }
 
         if (filesToExclude) {
