@@ -75,7 +75,7 @@ export class ChatCompletion {
         - Overall assessment based on the review criteria above`;
 
         // Line-by-line review system prompt with JSON response format and shared diff description
-        this.lineReviewSystemPrompt = `You are a code reviewer. Based on the provided summary context, generate specific line-by-line comments for CRITICAL ISSUES ONLY.
+        this.lineReviewSystemPrompt = `You are a code reviewer. Analyze the provided code diff and generate specific line-by-line comments for CRITICAL ISSUES ONLY.
         
         ${this.baseReviewCriteria}
         
@@ -171,17 +171,9 @@ export class ChatCompletion {
         };
     }
 
-    public async PerformLineByLineReview(diff: string, summary: string, fileName: string): Promise<{ comments: { fileName: string, lineNumber: number, comment: string }[], promptTokens: number, completionTokens: number }> {
-        // Create a clean prompt that includes the summary for context
-        const userPrompt = `SUMMARY CONTEXT:
-        ${summary}
-
-        CODE DIFF TO REVIEW:
-        ${diff}
-
-        Based on the summary context above, provide line-by-line comments for specific issues found in the diff.`;
-
-        if (this.doesMessageExceedTokenLimit(userPrompt + this.lineReviewSystemPrompt, this._maxTokens)) {
+    public async PerformLineByLineReview(diff: string, fileName: string): Promise<{ comments: { fileName: string, lineNumber: number, comment: string }[], promptTokens: number, completionTokens: number }> {
+        // Check token limits before processing
+        if (this.doesMessageExceedTokenLimit(diff + this.lineReviewSystemPrompt, this._maxTokens)) {
             tl.warning(`Unable to perform line-by-line review for ${fileName} as it exceeds token limits.`);
             return { comments: [], promptTokens: 0, completionTokens: 0 };
         }
@@ -194,7 +186,7 @@ export class ChatCompletion {
                 },
                 {
                     role: 'user',
-                    content: userPrompt
+                    content: diff
                 }
             ],
             temperature: this.modelTemperature,

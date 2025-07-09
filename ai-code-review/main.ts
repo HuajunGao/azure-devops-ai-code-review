@@ -184,7 +184,6 @@ export class Main {
                     console.info(`Processing line-by-line review for file: ${fileToReview}`);
                     const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(
                         numberedDiffText, 
-                        summaryResult.summary, 
                         fileToReview
                     );
                     
@@ -220,7 +219,7 @@ export class Main {
                         console.info(`Falling back to regular diff for ${fileToReview}`);
                         const diff = await this._repository.GetDiff(fileToReview);
                         if (diff && diff.trim().length > 0) {
-                            const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(diff, summaryResult.summary, fileToReview);
+                            const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(diff, fileToReview);
                             promptTokensTotal += lineReviewResult.promptTokens;
                             completionTokensTotal += lineReviewResult.completionTokens;
                             
