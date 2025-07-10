@@ -168,7 +168,7 @@ export class PullRequest {
         return latestIteration.id;
     }
 
-    public async AddComment(fileName: string, comment: string, lineNumber?: number): Promise<boolean> {
+    public async AddComment(fileName: string, comment: string, startLine: number, endLine: number): Promise<boolean> {
         try {
             const now = new Date().toISOString();
             
@@ -180,7 +180,7 @@ export class PullRequest {
             }
 
             const currentIteration = prDetails.iteration?.id ?? 1;
-
+            
             // Get iterations to find the correct changeTrackingId for the file
             let fileChangeTrackingId = 1; // Default fallback
             if (fileName.length > 0) {
@@ -226,13 +226,12 @@ export class PullRequest {
                 // Ensure file path starts with / like in the UI
                 const normalizedFilePath = fileName.startsWith('/') ? fileName : `/${fileName}`;
                 
-                const threadContext = {
+                const threadContext: any = {
                     filePath: normalizedFilePath,
-                    ...(lineNumber !== undefined && {
-                        rightFileStart: { line: lineNumber, offset: 1 },
-                        rightFileEnd: { line: lineNumber, offset: 1 }
-                    })
+                    rightFileStart: { line: startLine, offset: 1 },
+                    rightFileEnd: { line: endLine, offset: 1 }
                 };
+
                 body.threadContext = threadContext;
             }
 

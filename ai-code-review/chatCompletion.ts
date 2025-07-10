@@ -105,15 +105,23 @@ export class ChatCompletion {
         {
           "comments": [
             {
-              "lineNumber": 42,
+              "startLine": 42,
+              "endLine": 42,
               "comment": "Description of the critical issue found on this line"
+            },
+            {
+              "startLine": 30,
+              "endLine": 50,
+              "comment": "Description of issues affecting this block of code"
             }
           ]
         }
         
+        For single-line comments, set startLine = endLine. For issues affecting multiple related lines (like enum definitions, related variable declarations, etc.), provide startLine and endLine to create a block comment.
+        
         If no critical issues are found, return: {"comments": []}
         
-        Review the entire diff first, identify the most critical issues, then provide ONE unique comment per line that needs attention. Avoid repetitive comments about the same type of issue.`;
+        Review the entire diff first, identify the most critical issues, then provide comments. Group related issues that affect the same logical code block into a single block comment when appropriate.`;
 
         // If there are multiple files, append specific instructions for tabulated comments
         if (numberOfFilesToReview > 1) {
@@ -171,7 +179,7 @@ export class ChatCompletion {
         };
     }
 
-    public async PerformLineByLineReview(diff: string, fileName: string): Promise<{ comments: { fileName: string, lineNumber: number, comment: string }[], promptTokens: number, completionTokens: number }> {
+    public async PerformLineByLineReview(diff: string, fileName: string): Promise<{ comments: { fileName: string, startLine: number, endLine: number, comment: string }[], promptTokens: number, completionTokens: number }> {
         // Check token limits before processing
         if (this.doesMessageExceedTokenLimit(diff + this.lineReviewSystemPrompt, this._maxTokens)) {
             tl.warning(`Unable to perform line-by-line review for ${fileName} as it exceeds token limits.`);
@@ -198,7 +206,7 @@ export class ChatCompletion {
         console.info(`Line-by-line review usage: ${JSON.stringify(tokenUsage)}`);
 
         // Parse the response to extract line numbers and comments
-        let comments: { fileName: string, lineNumber: number, comment: string }[] = [];
+        let comments: { fileName: string, startLine: number, endLine: number, comment: string }[] = [];
         const responseContent = reviewResponse.choices[0].message.content ?? '';
 
         try {
@@ -207,7 +215,8 @@ export class ChatCompletion {
             if (jsonResponse.comments && Array.isArray(jsonResponse.comments)) {
                 comments = jsonResponse.comments.map((item: any) => ({
                     fileName,
-                    lineNumber: parseInt(item.lineNumber),
+                    startLine: parseInt(item.startLine || item.lineNumber), // Support both new and old format
+                    endLine: parseInt(item.endLine || item.lineNumber), // Support both new and old format
                     comment: item.comment
                 }));
             }
@@ -224,7 +233,8 @@ export class ChatCompletion {
                 const comment = match[2].trim();
                 comments.push({
                     fileName,
-                    lineNumber,
+                    startLine: lineNumber,
+                    endLine: lineNumber,
                     comment
                 });
             }
@@ -245,43 +255,52 @@ export class ChatCompletion {
      * @param comments Array of comments that may have duplicates for the same line
      * @returns Array of consolidated comments with one comment per line
      */
-    private consolidateLineComments(comments: { fileName: string, lineNumber: number, comment: string }[]): { fileName: string, lineNumber: number, comment: string }[] {
-        const lineCommentsMap = new Map<number, string[]>();
+    private consolidateLineComments(comments: { fileName: string, startLine: number, endLine: number, comment: string }[]): { fileName: string, startLine: number, endLine: number, comment: string }[] {
+        if (comments.length === 0) return [];
+
+        // Sort comments by start line number
+        const sortedComments = [...comments].sort((a, b) => a.startLine - b.startLine);
         
-        // Group comments by line number
-        comments.forEach(comment => {
-            if (!lineCommentsMap.has(comment.lineNumber)) {
-                lineCommentsMap.set(comment.lineNumber, []);
+        // Group comments by their line range (startLine-endLine combination)
+        const lineRangeCommentsMap = new Map<string, string[]>();
+        sortedComments.forEach(comment => {
+            const rangeKey = `${comment.startLine}-${comment.endLine}`;
+            if (!lineRangeCommentsMap.has(rangeKey)) {
+                lineRangeCommentsMap.set(rangeKey, []);
             }
-            lineCommentsMap.get(comment.lineNumber)!.push(comment.comment);
+            lineRangeCommentsMap.get(rangeKey)!.push(comment.comment);
         });
 
-        // Consolidate multiple comments for each line
-        const consolidatedComments: { fileName: string, lineNumber: number, comment: string }[] = [];
+        // Consolidate multiple comments for each line range
+        const consolidatedComments: { fileName: string, startLine: number, endLine: number, comment: string }[] = [];
         
-        lineCommentsMap.forEach((commentsForLine, lineNumber) => {
-            if (commentsForLine.length === 1) {
+        lineRangeCommentsMap.forEach((commentsForRange, rangeKey) => {
+            const [startLine, endLine] = rangeKey.split('-').map(Number);
+            
+            if (commentsForRange.length === 1) {
                 // Single comment - use as is
                 consolidatedComments.push({
-                    fileName: comments[0].fileName,
-                    lineNumber,
-                    comment: commentsForLine[0]
+                    fileName: sortedComments[0].fileName,
+                    startLine,
+                    endLine,
+                    comment: commentsForRange[0]
                 });
             } else {
                 // Multiple comments - consolidate with bullet points
-                const consolidatedComment = commentsForLine
-                    .map((comment, index) => `• ${comment}`)
+                const consolidatedComment = commentsForRange
+                    .map(comment => `• ${comment}`)
                     .join('\n');
                 
                 consolidatedComments.push({
-                    fileName: comments[0].fileName,
-                    lineNumber,
+                    fileName: sortedComments[0].fileName,
+                    startLine,
+                    endLine,
                     comment: consolidatedComment
                 });
             }
         });
 
-        console.info(`Consolidated ${comments.length} comments into ${consolidatedComments.length} line comments`);
+        console.info(`Consolidated ${comments.length} comments into ${consolidatedComments.length} final comments`);
         return consolidatedComments;
     }
 

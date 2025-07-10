@@ -191,19 +191,25 @@ export class Main {
                     promptTokensTotal += lineReviewResult.promptTokens;
                     completionTokensTotal += lineReviewResult.completionTokens;
 
-                    // Add line-specific comments with enhanced precision
+                    // Add line-specific comments with simple validation
                     if (lineReviewResult.comments && lineReviewResult.comments.length > 0) {
                         for (const lineComment of lineReviewResult.comments) {
                             if (lineComment.comment && lineComment.comment.indexOf('NO_COMMENT') < 0) {
-                                // Validate line number against enhanced diff data for accuracy
-                                const isValidLine = enhancedDiff.addedLines.some(line => line.lineNumber === lineComment.lineNumber) ||
-                                                  enhancedDiff.removedLines.some(line => line.lineNumber === lineComment.lineNumber);
-                                
-                                if (isValidLine || lineComment.lineNumber > 0) {
-                                    console.info(`Adding line comment for ${lineComment.fileName} at line ${lineComment.lineNumber}`);
-                                    await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, lineComment.lineNumber);
+                                // Simple validation with fallback: ensure line numbers are positive and logical
+                                if (lineComment.startLine > 0 && lineComment.endLine > 0 && lineComment.startLine <= 10000) {
+                                    let validStartLine = lineComment.startLine;
+                                    let validEndLine = lineComment.endLine;
+                                    
+                                    // If endLine is invalid (too large or before startLine), fallback to single-line comment
+                                    if (validEndLine > 10000 || validEndLine < validStartLine) {
+                                        console.warn(`Invalid endLine ${validEndLine} for ${lineComment.fileName}, falling back to single-line comment at line ${validStartLine}`);
+                                        validEndLine = validStartLine;
+                                    }
+                                    
+                                    console.info(`Adding comment for ${lineComment.fileName} from line ${validStartLine} to ${validEndLine}`);
+                                    await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine);
                                 } else {
-                                    console.warn(`Skipping invalid line number ${lineComment.lineNumber} for ${lineComment.fileName}`);
+                                    console.warn(`Skipping comment for ${lineComment.fileName} - invalid startLine ${lineComment.startLine} (must be positive and <= 10000)`);
                                 }
                             }
                         }
@@ -214,26 +220,7 @@ export class Main {
 
                 } catch (error) {
                     console.error(`Error processing line-by-line review for ${fileToReview}: ${error}`);
-                    // Fallback to regular diff if enhanced diff fails
-                    try {
-                        console.info(`Falling back to regular diff for ${fileToReview}`);
-                        const diff = await this._repository.GetDiff(fileToReview);
-                        if (diff && diff.trim().length > 0) {
-                            const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(diff, fileToReview);
-                            promptTokensTotal += lineReviewResult.promptTokens;
-                            completionTokensTotal += lineReviewResult.completionTokens;
-                            
-                            if (lineReviewResult.comments && lineReviewResult.comments.length > 0) {
-                                for (const lineComment of lineReviewResult.comments) {
-                                    if (lineComment.comment && lineComment.comment.indexOf('NO_COMMENT') < 0) {
-                                        await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, lineComment.lineNumber);
-                                    }
-                                }
-                            }
-                        }
-                    } catch (fallbackError) {
-                        console.error(`Fallback also failed for ${fileToReview}: ${fallbackError}`);
-                    }
+                    // Skip this file and continue with the next one
                 }
 
                 // Update progress percentage based on reviewed files
@@ -279,7 +266,7 @@ export class Main {
         // Add comment for the full diff review
         if (summaryResult.summary && summaryResult.summary.indexOf('NO_COMMENT') < 0) {
             console.info(`Completed summary review for ${filesToReview.length} files`);
-            await this._pullRequest.AddComment("", comment); // Add full diff summary comment
+            await this._pullRequest.AddComment("", comment, 1, 1); // Add full diff summary comment
         } else {
             console.info(`No comments for full diff summary`);
         }
