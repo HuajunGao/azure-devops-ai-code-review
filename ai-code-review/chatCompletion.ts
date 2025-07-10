@@ -2,6 +2,15 @@ import tl = require('azure-pipelines-task-lib/task');
 import { encode } from 'gpt-tokenizer';
 import { AzureOpenAI } from 'openai';
 
+// Type alias for file priority levels
+type FilePriority = 'HIGH' | 'MEDIUM' | 'LOW';
+
+// Interface for file priority information
+interface FilePriorityInfo {
+    fileName: string;
+    priority: FilePriority;
+}
+
 export class ChatCompletion {
     private readonly systemMessage: string = ''; // Initialize an empty system message
     private readonly baseReviewCriteria: string = ''; // Shared criteria for both summary and line review
@@ -124,17 +133,22 @@ export class ChatCompletion {
         // If there are multiple files, append specific instructions for tabulated comments
         if (numberOfFilesToReview > 1) {
             this.summarySystemPrompt += `
-        Create table that lists the files and their respective comments. For example:
+        Create table that lists the files, their review priority, and respective comments. For example:
 
         Summary of changes: ...
 
         Feedback on files:
-        | File Name | Comments |
-        | --- | --- |
-        | file1.cs | - comment1 |
-        | file2.js | - comment2<br>- comment3 |
-        | file3.py | No comments |
-        | styles.css | - comment4 |
+        | File Name | Priority | Comments |
+        | --- | --- | --- |
+        | file1.cs | HIGH | - Critical security issue found |
+        | file2.js | MEDIUM | - Performance optimization needed<br>- Logic improvement suggested |
+        | file3.py | LOW | No significant issues |
+        | styles.css | LOW | - Minor styling update |
+        
+        Priority Guidelines:
+        - HIGH: Security issues, critical bugs, core logic changes, performance problems
+        - MEDIUM: Business logic changes, API modifications, important configuration changes
+        - LOW: Styling, documentation, minor config changes, test files, formatting
         `;
         }
     }
@@ -300,6 +314,103 @@ export class ChatCompletion {
 
         console.info(`Consolidated ${comments.length} comments into ${consolidatedComments.length} final comments`);
         return consolidatedComments;
+    }
+
+    /**
+     * Extracts file priority information from the AI-generated summary markdown table.
+     * Parses the table format: | File Name | Priority | Comments |
+     * @param summary The AI-generated summary containing the markdown table
+     * @returns Array of file priority information
+     */
+    public extractFilePriorities(summary: string): FilePriorityInfo[] {
+        const filePriorities: FilePriorityInfo[] = [];
+        
+        try {
+            const tableRows = this.findTableRows(summary);
+            
+            for (const row of tableRows) {
+                const priorityInfo = this.parseTableRow(row);
+                if (priorityInfo) {
+                    filePriorities.push(priorityInfo);
+                    console.info(`Extracted priority: ${priorityInfo.fileName} -> ${priorityInfo.priority}`);
+                }
+            }
+            
+        } catch (error) {
+            console.error(`Error parsing file priorities from summary: ${error}`);
+        }
+        
+        console.info(`Extracted ${filePriorities.length} file priorities from summary`);
+        return filePriorities;
+    }
+
+    /**
+     * Finds table rows in the summary that contain file priority information
+     */
+    private findTableRows(summary: string): string[] {
+        const lines = summary.split('\n');
+        
+        // Find the table by looking for the header pattern
+        let tableStartIndex = -1;
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].trim();
+            if (line.includes('File Name') && line.includes('Priority') && line.includes('Comments')) {
+                tableStartIndex = i;
+                break;
+            }
+        }
+        
+        if (tableStartIndex === -1) {
+            console.warn('No priority table found in summary');
+            return [];
+        }
+        
+        // Skip the header row and separator row, collect data rows
+        const dataRows: string[] = [];
+        for (let i = tableStartIndex + 2; i < lines.length; i++) {
+            const line = lines[i].trim();
+            
+            // Stop if we hit an empty line or non-table content
+            if (!line || !line.startsWith('|') || !line.endsWith('|')) {
+                break;
+            }
+            
+            dataRows.push(line);
+        }
+        
+        return dataRows;
+    }
+
+    /**
+     * Parses a single table row to extract file priority information
+     */
+    private parseTableRow(row: string): FilePriorityInfo | null {
+        const columns = row.split('|').map(col => col.trim()).filter(col => col !== '');
+        
+        if (columns.length < 3) {
+            return null;
+        }
+        
+        const fileName = columns[0].trim();
+        const priority = columns[1].trim().toUpperCase();
+        
+        // Validate priority and file name
+        if (fileName && this.isValidPriority(priority)) {
+            return {
+                fileName,
+                priority
+            };
+        }
+        
+        console.warn(`Invalid table row format or priority: "${row}"`);
+        return null;
+    }
+
+    /**
+     * Validates if a string is a valid priority level
+     */
+    private isValidPriority(priority: string): priority is FilePriority {
+        return priority === 'HIGH' || priority === 'MEDIUM' || priority === 'LOW';
     }
 
 }

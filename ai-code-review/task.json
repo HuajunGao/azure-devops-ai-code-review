@@ -127,6 +127,19 @@
             "label": "Add cost to comment",
             "defaultValue": false,
             "helpMarkDown": "Specify whether to add the cost of the code review to the comment.\n\n- Set to `true` to add the cost of the code review to the comment.\n- Set to `false` to skip adding the cost of the code review to the comment.\n\nDefault value is `false`."
+        },
+        {
+            "name": "lowestPriorityToReview",
+            "type": "pickList",
+            "label": "Lowest priority level for line-by-line review",
+            "defaultValue": "HIGH",
+            "required": false,
+            "options": {
+                "HIGH": "HIGH - Only review files with HIGH priority (most critical)",
+                "MEDIUM": "MEDIUM - Review files with HIGH and MEDIUM priority",
+                "LOW": "LOW - Review all files regardless of priority"
+            },
+            "helpMarkDown": "Specify the lowest priority level for files that should receive detailed line-by-line review.\n\n- **HIGH**: Only files with critical issues (security, bugs, performance) get detailed review\n- **MEDIUM**: Files with HIGH and MEDIUM priority (business logic, API changes) get detailed review\n- **LOW**: All files get detailed review regardless of priority\n\nDefault value is `HIGH` to focus on the most critical issues."
         }
     ],
     "execution": {

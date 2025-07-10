@@ -44,6 +44,7 @@ export class Main {
         const overwriteComments = tl.getInput('overwriteComments', false)!;
         const modelTop_p = parseFloat(tl.getInput('modelTop_p', false) ?? '1.0'); // Model Top_p
         const modelTemperature = parseFloat(tl.getInput('modelTemperature', false) ?? '1.0'); // Model Temperature
+        const lowestPriorityToReview = tl.getInput('lowestPriorityToReview', false) || 'HIGH'; // Lowest priority level for line-by-line review
 
 
         //Pull the Model Name from the URI
@@ -55,6 +56,14 @@ export class Main {
             } else {
                 throw new Error("Deployment name not found in the URL");
             }
+        }
+
+        // Helper function to determine if a file should receive line-by-line review based on priority
+        function shouldReviewFile(filePriority: string, lowestPriority: string): boolean {
+            const priorityLevels = { 'HIGH': 3, 'MEDIUM': 2, 'LOW': 1 };
+            const filePriorityLevel = priorityLevels[filePriority as keyof typeof priorityLevels] || 0;
+            const minPriorityLevel = priorityLevels[lowestPriority as keyof typeof priorityLevels] || 3;
+            return filePriorityLevel >= minPriorityLevel;
         }
 
         // Initialize Azure OpenAI client
@@ -113,6 +122,7 @@ export class Main {
         // Initialize counters for token usage
         let promptTokensTotal = 0;
         let completionTokensTotal = 0;
+        let filesSkippedByPriority = 0;
 
         // Approach 1: Generate summary-only review for all files combined using enhanced diff
         console.info('Generating summary for all files combined using enhanced numbered diff...');
@@ -158,11 +168,30 @@ export class Main {
 
         // If the enableLineByLineReview option is enabled, do line-by-line reviews
         if (enableLineByLineReview) {
+            // Extract file priorities from the summary to determine which files need detailed review
+            console.info('Extracting file priorities from summary for smart filtering...');
+            const filePriorities = this._chatCompletion.extractFilePriorities(summaryResult.summary);
+            
+            // Create a map for quick priority lookup
+            const priorityMap = new Map<string, string>();
+            filePriorities.forEach(fp => priorityMap.set(fp.fileName, fp.priority));
+            
             // Approach 2: Generate line-by-line review for each file individually using the enhanced diff with precise line targeting
             console.info('Generating line-by-line reviews for individual files with enhanced diff analysis...');
+            console.info(`Priority filter: Only reviewing files with priority ${lowestPriorityToReview} and above`);
 
             for (let index = 0; index < filesToReview.length; index++) {
                 const fileToReview = filesToReview[index];
+                
+                // Check if this file should be reviewed based on priority
+                const filePriority = priorityMap.get(fileToReview) || 'UNKNOWN';
+                if (filePriority !== 'UNKNOWN' && !shouldReviewFile(filePriority, lowestPriorityToReview)) {
+                    console.info(`Skipping ${fileToReview} - priority ${filePriority} is below threshold ${lowestPriorityToReview}`);
+                    filesSkippedByPriority++;
+                    continue;
+                }
+                
+                console.info(`Reviewing ${fileToReview} - priority: ${filePriority}`);
                 
                 try {
                     // Get the enhanced diff with structured line data
@@ -251,6 +280,20 @@ export class Main {
 
         // Prepare and add the summary comment
         let comment = summaryResult.summary;
+        
+        // Add priority filter results to the comment if line-by-line review was enabled
+        if (enableLineByLineReview) {
+            const totalFiles = filesToReview.length;
+            const reviewedFiles = totalFiles - filesSkippedByPriority;
+            const tokenSavings = Math.round((filesSkippedByPriority / totalFiles) * 100);
+            
+            comment += `\n\n## 🎯 Smart Review Summary\n`;
+            comment += `📊 **Total files changed:** ${totalFiles}\n`;
+            comment += `✅ **Files reviewed** (${lowestPriorityToReview}+ priority): ${reviewedFiles}\n`;
+            comment += `⏭️ **Files skipped** by priority: ${filesSkippedByPriority}\n`;
+            comment += `💡 **Token savings:** ~${tokenSavings}% reduction in line-by-line review tokens`;
+        }
+        
         if (addCostToComments) {
             // Calculate cost for tokens and add to the comment
             const promptTokensCost = promptTokensTotal * (promptTokensPricePerMillionTokens / 1000000);
