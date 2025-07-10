@@ -293,18 +293,45 @@ export class PullRequest {
         let collectionName = this._collectionUri.replace('https://', '').replace('http://', '').split('/')[1];
         let buildServiceName = `${tl.getVariable('System.TeamProject')} Build Service (${collectionName})`; // Construct build service name
 
+        console.info(`Looking for comments by: "${buildServiceName}"`);
+
         // Retrieve all threads in the pull request
         let threads = await this.GetThreads();
+        console.info(`Found ${threads.length} threads to check`);
+
+        let totalCommentsDeleted = 0;
 
         // Iterate through each thread to retrieve and delete comments
         for (let thread of threads) {
             let comments = await this.GetComments(thread);
+            
+            if (!comments?.value) {
+                continue;
+            }
+
+            console.info(`Thread ${thread.id}: Found ${comments.value.length} comments, threadContext: ${thread.threadContext ? 'present (line comment)' : 'null (summary comment)'}`);
 
             // Filter comments to find those authored by the Build Service and delete them
-            for (let comment of comments.value.filter((comment: any) => comment.author.displayName === buildServiceName)) {
-                await this.DeleteComment(thread, comment);
+            const buildServiceComments = comments.value.filter((comment: any) => comment.author.displayName === buildServiceName);
+            
+            if (buildServiceComments.length > 0) {
+                console.info(`Thread ${thread.id}: Found ${buildServiceComments.length} Build Service comments to delete`);
+                
+                for (let comment of buildServiceComments) {
+                    const deleted = await this.DeleteComment(thread, comment);
+                    if (deleted) {
+                        totalCommentsDeleted++;
+                        console.info(`Successfully deleted comment ${comment.id} in thread ${thread.id}`);
+                    }
+                }
+            } else {
+                // Log the authors we found for debugging
+                const authors = comments.value.map((c: any) => c.author.displayName).join(', ');
+                console.info(`Thread ${thread.id}: No Build Service comments found. Authors found: [${authors}]`);
             }
         }
+
+        console.info(`Total comments deleted: ${totalCommentsDeleted}`);
     }
 
     // Method to retrieve all threads associated with the pull request
@@ -334,7 +361,10 @@ export class PullRequest {
                 return [];
             }
             
-            return threads.value.filter((thread: any) => thread.threadContext !== null); // Return threads that have a context
+            // Return all threads - both line-by-line comments (with threadContext) and summary comments (without threadContext)
+            // This allows deletion of both types of comments
+            console.info(`Retrieved ${threads.value.length} total threads (including both line comments and summary comments)`);
+            return threads.value;
         } catch (error) {
             console.error('Error parsing threads response:', error);
             return [];
