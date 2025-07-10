@@ -77,8 +77,6 @@ export class ChatCompletion {
         // Line-by-line review system prompt with JSON response format and shared diff description
         this.lineReviewSystemPrompt = `You are a code reviewer. Analyze the provided code diff and generate specific line-by-line comments for CRITICAL ISSUES ONLY.
         
-        ${this.baseReviewCriteria}
-        
         IMPORTANT: Only comment on critical issues such as:
         - Serious bugs or logical errors
         - Major security vulnerabilities
