@@ -140,10 +140,14 @@ export class ChatCompletion {
         Feedback on files:
         | File Name | Priority | Comments |
         | --- | --- | --- |
-        | file1.cs | HIGH | - Critical security issue found |
-        | file2.js | MEDIUM | - Performance optimization needed<br>- Logic improvement suggested |
-        | file3.py | LOW | No significant issues |
-        | styles.css | LOW | - Minor styling update |
+        | \`file1.cs\` | HIGH | - Critical security issue found |
+        | \`file2.js\` | MEDIUM | - Performance optimization needed<br>- Logic improvement suggested |
+        | \`file3.py\` | LOW | No significant issues |
+        | \`styles.css\` | LOW | - Minor styling update |
+        | \`workload/gpc-us/keyvault/*\` | HIGH | - Security configuration issues |
+        
+        IMPORTANT: Always wrap file names/paths in backticks (\`) for accurate parsing.
+        You can use wildcard patterns (e.g., \`folder/*\`) when multiple files in the same directory have similar issues.
         
         Priority Guidelines:
         - HIGH: Security issues, critical bugs, core logic changes, performance problems
@@ -391,8 +395,15 @@ export class ChatCompletion {
             return null;
         }
         
-        const fileName = columns[0].trim();
+        let fileName = columns[0].trim();
         const priority = columns[1].trim().toUpperCase();
+        
+        // Extract file name from backticks if present
+        const backtickRegex = /`([^`]+)`/;
+        const backtickMatch = backtickRegex.exec(fileName);
+        if (backtickMatch) {
+            fileName = backtickMatch[1];
+        }
         
         // Validate priority and file name
         if (fileName && this.isValidPriority(priority)) {
@@ -411,6 +422,54 @@ export class ChatCompletion {
      */
     private isValidPriority(priority: string): priority is FilePriority {
         return priority === 'HIGH' || priority === 'MEDIUM' || priority === 'LOW';
+    }
+
+    /**
+     * Matches a file path against a pattern that may contain wildcards
+     * @param filePath The actual file path to match
+     * @param pattern The pattern which may contain wildcards (e.g., "workload/gpc-us/keyvault/*")
+     * @returns true if the file path matches the pattern
+     */
+    public matchesWildcardPattern(filePath: string, pattern: string): boolean {
+        // If no wildcard, do exact match
+        if (!pattern.includes('*')) {
+            return filePath === pattern;
+        }
+        
+        // Convert wildcard pattern to regex
+        // Escape special regex characters except *
+        const escapedPattern = pattern
+            .replace(/[.+?^${}()|[\]\\]/g, '\\$&')  // Escape special chars
+            .replace(/\*/g, '.*');  // Convert * to .*
+        
+        const regex = new RegExp(`^${escapedPattern}$`);
+        return regex.test(filePath);
+    }
+
+    /**
+     * Finds the priority for a given file path, supporting wildcard matching
+     * @param filePath The file path to find priority for
+     * @param filePriorities Array of file priority information that may contain wildcards
+     * @returns The priority level or null if not found
+     */
+    public findFilePriority(filePath: string, filePriorities: FilePriorityInfo[]): FilePriority | null {
+        // First try exact match
+        const exactMatch = filePriorities.find(fp => fp.fileName === filePath);
+        if (exactMatch) {
+            return exactMatch.priority;
+        }
+        
+        // Then try wildcard matches
+        const wildcardMatch = filePriorities.find(fp => 
+            fp.fileName.includes('*') && this.matchesWildcardPattern(filePath, fp.fileName)
+        );
+        
+        if (wildcardMatch) {
+            console.info(`File "${filePath}" matched wildcard pattern "${wildcardMatch.fileName}" with priority ${wildcardMatch.priority}`);
+            return wildcardMatch.priority;
+        }
+        
+        return null;
     }
 
 }
