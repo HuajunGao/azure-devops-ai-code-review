@@ -264,62 +264,45 @@ export class PullRequest {
         }
     }
 
-    // Method to soft delete a specific comment in a thread
+    // Method to delete a specific comment in a thread
     public async DeleteComment(thread: any, comment: any): Promise<boolean> {
-        // Use soft delete by setting isDeleted to true instead of hard deletion
-        let updateCommentUrl = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments/${comment.id}?api-version=${apiVersion}`;
+        // Constructing the URL for deleting the comment
+        let removeCommentUrl = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments/${comment.id}?api-version=${apiVersion}`;
 
-        const updateBody = {
-            isDeleted: true
-        };
-
-        // Sending PATCH request to soft delete the comment
-        let response = await fetch(updateCommentUrl, {
-            method: 'PATCH',
+        // Sending DELETE request to remove the comment
+        let response = await fetch(removeCommentUrl, {
+            method: 'DELETE',
             headers: {
                 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify(updateBody),
             agent: this._httpsAgent // Use the HTTPS agent
         });
 
         // Handle response status
         if (!response.ok) {
-            tl.warning(`Failed to soft delete comment from url ${updateCommentUrl} the response was ${response.statusText}`); // Log warning if deletion fails
+            tl.warning(`Failed to delete comment from url ${removeCommentUrl} the response was ${response.statusText}`); // Log warning if deletion fails
         }
 
         return response.ok; // Return the success status
     }
 
     // Method to delete all comments made by the Build Service in the pull request
-    // Uses soft deletion to preserve comments for reviewer context while cleaning up the UI
     public async DeleteComments() {
         // Getting the name of the collection from the collection URI
         let collectionName = this._collectionUri.replace('https://', '').replace('http://', '').split('/')[1];
-        let buildServiceName = `${tl.getVariable('System.TeamProject')} Build Service (${collectionName})`;
+        let buildServiceName = `${tl.getVariable('System.TeamProject')} Build Service (${collectionName})`; // Construct build service name
 
         // Retrieve all threads in the pull request
         let threads = await this.GetThreads();
 
-        // Iterate through each thread to retrieve and soft delete comments
+        // Iterate through each thread to retrieve and delete comments
         for (let thread of threads) {
             let comments = await this.GetComments(thread);
-            
-            if (!comments?.value) {
-                continue;
-            }
 
-            const matchingComments = comments.value.filter((comment: any) => 
-                comment?.author?.displayName === buildServiceName && !comment.isDeleted
-            );
-            
-            // Soft delete matching comments (build service comments that aren't already deleted)
-            for (let comment of matchingComments) {
-                const deleted = await this.DeleteComment(thread, comment);
-                if (deleted) {
-                    console.info(`Soft deleted AI comment in thread ${thread.id} (comment ${comment.id}).`);
-                }
+            // Filter comments to find those authored by the Build Service and delete them
+            for (let comment of comments.value.filter((comment: any) => comment.author.displayName === buildServiceName)) {
+                await this.DeleteComment(thread, comment);
             }
         }
     }
@@ -332,27 +315,26 @@ export class PullRequest {
         // Sending request to retrieve threads
         let threadsResponse = await fetch(threadsEndpoint, {
             headers: {
-                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
                 'Content-Type': 'application/json'
             },
-            agent: this._httpsAgent
+            agent: this._httpsAgent // Use the HTTPS agent
         });
 
         // Handle response status
         if (!threadsResponse.ok) {
-            tl.warning(`Failed to retrieve threads from url ${threadsEndpoint} the response was ${threadsResponse.statusText}`);
+            tl.warning(`Failed to retrieve threads from url ${threadsEndpoint} the response was ${threadsResponse.statusText}`); // Log warning for retrieval failure
             return []; // Return empty array on error
         }
 
         try {
-            const threads = await threadsResponse.json();
+            let threads = await threadsResponse.json(); // Parse the response as JSON
             
             if (!threads.value) {
                 return [];
             }
-
-            const filteredThreads = threads.value.filter((thread: any) => thread.threadContext !== null);
-            return filteredThreads;
+            
+            return threads.value.filter((thread: any) => thread.threadContext !== null); // Return threads that have a context
         } catch (error) {
             console.error('Error parsing threads response:', error);
             return [];
