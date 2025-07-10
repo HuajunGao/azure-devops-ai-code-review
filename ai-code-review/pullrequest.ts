@@ -229,7 +229,7 @@ export class PullRequest {
                 const threadContext: any = {
                     filePath: normalizedFilePath,
                     rightFileStart: { line: startLine, offset: 1 },
-                    rightFileEnd: { line: endLine, offset: 1 }
+                    rightFileEnd: { line: endLine + 1, offset: 1 }
                 };
 
                 body.threadContext = threadContext;
