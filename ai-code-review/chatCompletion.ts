@@ -436,14 +436,34 @@ export class ChatCompletion {
             return filePath === pattern;
         }
         
-        // Convert wildcard pattern to regex
-        // Escape special regex characters except *
-        const escapedPattern = pattern
-            .replace(/[.+?^${}()|[\]\\]/g, '\\$&')  // Escape special chars
-            .replace(/\*/g, '.*');  // Convert * to .*
+        // Handle different wildcard patterns
+        let regexPattern: string;
         
-        const regex = new RegExp(`^${escapedPattern}$`);
-        return regex.test(filePath);
+        if (pattern.endsWith('/*')) {
+            // Pattern like "workload/gpc-us/*" should match "workload/gpc-us/anything"
+            regexPattern = pattern.replace(/\/\*$/, '/.*');
+        } else if (pattern.includes('/*/')) {
+            // Pattern like "workload/gpc-us/*/ingress.yaml" should match "workload/gpc-us/anything/ingress.yaml"
+            regexPattern = pattern.replace(/\/\*\//g, '/[^/]+/');
+        } else {
+            // Other patterns - replace * with [^/]* to match within directory names only
+            regexPattern = pattern.replace(/\*/g, '[^/]*');
+        }
+        
+        // Escape other special regex characters
+        regexPattern = regexPattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+        
+        // Restore the regex patterns we want to keep
+        regexPattern = regexPattern
+            .replace(/\\\[\\\^\/\\\]\\\+/g, '[^/]+')  // Restore [^/]+
+            .replace(/\\\[\\\^\/\\\]\\\*/g, '[^/]*')  // Restore [^/]*
+            .replace(/\\\.\\\*/g, '.*');              // Restore .*
+        
+        const regex = new RegExp(`^${regexPattern}$`);
+        console.info(`Matching "${filePath}" against pattern "${pattern}" (regex: ${regexPattern})`);
+        const matches = regex.test(filePath);
+        console.info(`Match result: ${matches}`);
+        return matches;
     }
 
     /**
