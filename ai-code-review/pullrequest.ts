@@ -288,6 +288,7 @@ export class PullRequest {
     }
 
     // Method to delete all comments made by the Build Service in the pull request
+    // Preserves comment threads that have replies from other users
     public async DeleteComments() {
         // Getting the name of the collection from the collection URI
         let collectionName = this._collectionUri.replace('https://', '').replace('http://', '').split('/')[1];
@@ -307,10 +308,23 @@ export class PullRequest {
             const matchingComments = comments.value.filter((comment: any) => 
                 comment?.author?.displayName === buildServiceName
             );
-
-            // Delete matching comments
+            
+            // Check if thread has replies from other users (non-build service users)
+            const hasOtherReplies = comments.value.some((comment: any) => 
+                comment?.author?.displayName !== buildServiceName
+            );
+            
+            // Delete matching comments (build service comments)
             for (let comment of matchingComments) {
                 await this.DeleteComment(thread, comment);
+            }
+            
+            // If no replies from other users and we deleted all comments, delete the thread
+            if (!hasOtherReplies && matchingComments.length === comments.value.length) {
+                await this.DeleteCommentThread(thread);
+                console.info(`Deleted comment thread ${thread.id} as it had no replies from users.`);
+            } else if (hasOtherReplies) {
+                console.info(`Preserving comment thread ${thread.id} because it has replies from users.`);
             }
         }
     }
@@ -370,5 +384,23 @@ export class PullRequest {
         }
 
         return await commentsResponse.json(); // Return comments as JSON
+    }
+
+    // Method to delete an entire comment thread
+    public async DeleteCommentThread(thread: any): Promise<boolean> {
+        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}?api-version=${apiVersion}`;
+        const response = await fetch(endpoint, {
+            method: 'DELETE',
+            headers: {
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
+                'Content-Type': 'application/json'
+            },
+            agent: this._httpsAgent
+        });
+        if (!response.ok) {
+            tl.warning(`Failed to delete thread ${thread.id}: ${response.statusText}`);
+            return false;
+        }
+        return true;
     }
 }
