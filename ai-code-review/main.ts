@@ -220,25 +220,52 @@ export class Main {
                     promptTokensTotal += lineReviewResult.promptTokens;
                     completionTokensTotal += lineReviewResult.completionTokens;
 
-                    // Add line-specific comments with simple validation
+                    // Add line-specific comments with enhanced diff validation
                     if (lineReviewResult.comments && lineReviewResult.comments.length > 0) {
+                        // Prepare changed line data for validation
+                        const allChangedLines = [...enhancedDiff.addedLines, ...enhancedDiff.removedLines]
+                                               .map(line => line.lineNumber)
+                                               .sort((a, b) => a - b);
+                        
+                        if (allChangedLines.length === 0) {
+                            console.warn(`No changed lines found for ${fileToReview}, skipping line comments`);
+                            continue;
+                        }
+                        
+                        const minChangedLine = allChangedLines[0];
+                        const maxChangedLine = allChangedLines[allChangedLines.length - 1];
+                        
                         for (const lineComment of lineReviewResult.comments) {
                             if (lineComment.comment && lineComment.comment.indexOf('NO_COMMENT') < 0) {
-                                // Simple validation with fallback: ensure line numbers are positive and logical
-                                if (lineComment.startLine > 0 && lineComment.endLine > 0 && lineComment.startLine <= 10000) {
+                                // Enhanced validation using actual diff data
+                                if (lineComment.startLine > 0 && lineComment.endLine > 0) {
                                     let validStartLine = lineComment.startLine;
                                     let validEndLine = lineComment.endLine;
                                     
-                                    // If endLine is invalid (too large or before startLine), fallback to single-line comment
-                                    if (validEndLine > 10000 || validEndLine < validStartLine) {
-                                        console.warn(`Invalid endLine ${validEndLine} for ${lineComment.fileName}, falling back to single-line comment at line ${validStartLine}`);
-                                        validEndLine = validStartLine;
+                                    // Validate start line against actual changes
+                                    const isValidStartLine = enhancedDiff.addedLines.some(line => line.lineNumber === validStartLine) ||
+                                                            enhancedDiff.removedLines.some(line => line.lineNumber === validStartLine);
+                                    
+                                    // Validate end line against actual changes
+                                    const isValidEndLine = enhancedDiff.addedLines.some(line => line.lineNumber === validEndLine) ||
+                                                          enhancedDiff.removedLines.some(line => line.lineNumber === validEndLine);
+                                    
+                                    // Correct start line if needed
+                                    if (!isValidStartLine || validStartLine < minChangedLine) {
+                                        console.warn(`Invalid startLine ${validStartLine} for ${lineComment.fileName}, correcting to first changed line ${minChangedLine}`);
+                                        validStartLine = minChangedLine;
+                                    }
+                                    
+                                    // Correct end line if needed (independently)
+                                    if (!isValidEndLine || validEndLine > maxChangedLine || validEndLine < validStartLine) {
+                                        console.warn(`Invalid endLine ${validEndLine} for ${lineComment.fileName}, correcting to last changed line ${maxChangedLine}`);
+                                        validEndLine = maxChangedLine;
                                     }
                                     
                                     console.info(`Adding comment for ${lineComment.fileName} from line ${validStartLine} to ${validEndLine}`);
                                     await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine);
                                 } else {
-                                    console.warn(`Skipping comment for ${lineComment.fileName} - invalid startLine ${lineComment.startLine} (must be positive and <= 10000)`);
+                                    console.warn(`Skipping comment for ${lineComment.fileName} - invalid line numbers: startLine ${lineComment.startLine}, endLine ${lineComment.endLine}`);
                                 }
                             }
                         }
