@@ -287,6 +287,50 @@ export class PullRequest {
         return response.ok; // Return the success status
     }
 
+    // Helper method to check if a thread has replies from other users
+    private hasOtherUserReplies(comments: any[], buildServiceName: string): boolean {
+        const otherUserComments = comments.filter((comment: any) => comment.author.displayName !== buildServiceName);
+        return otherUserComments.length > 0;
+    }
+
+    // Helper method to process comments in a thread
+    private async processThreadComments(thread: any, comments: any, buildServiceName: string): Promise<number> {
+        let deletedCount = 0;
+
+        console.info(`Thread ${thread.id}: Found ${comments.value.length} comments, threadContext: ${thread.threadContext ? 'present (line comment)' : 'null (summary comment)'}`);
+
+        // Filter comments to find those authored by the Build Service
+        const buildServiceComments = comments.value.filter((comment: any) => comment.author.displayName === buildServiceName);
+        
+        // Check if there are any non-Build Service comments (replies from other users)
+        const hasOtherReplies = this.hasOtherUserReplies(comments.value, buildServiceName);
+        const otherUserComments = comments.value.filter((comment: any) => comment.author.displayName !== buildServiceName);
+        
+        if (buildServiceComments.length > 0) {
+            if (hasOtherReplies) {
+                console.info(`Thread ${thread.id}: Found ${buildServiceComments.length} Build Service comments but skipping deletion due to ${otherUserComments.length} replies from other users`);
+                const otherAuthors = otherUserComments.map((c: any) => c.author.displayName).join(', ');
+                console.info(`Thread ${thread.id}: Other reply authors: [${otherAuthors}]`);
+            } else {
+                console.info(`Thread ${thread.id}: Found ${buildServiceComments.length} Build Service comments to delete (no other replies)`);
+                
+                for (let comment of buildServiceComments) {
+                    const deleted = await this.DeleteComment(thread, comment);
+                    if (deleted) {
+                        deletedCount++;
+                        console.info(`Successfully deleted comment ${comment.id} in thread ${thread.id}`);
+                    }
+                }
+            }
+        } else {
+            // Log the authors we found for debugging
+            const authors = comments.value.map((c: any) => c.author.displayName).join(', ');
+            console.info(`Thread ${thread.id}: No Build Service comments found. Authors found: [${authors}]`);
+        }
+
+        return deletedCount;
+    }
+
     // Method to delete all comments made by the Build Service in the pull request
     public async DeleteComments() {
         // Getting the name of the collection from the collection URI
@@ -309,26 +353,8 @@ export class PullRequest {
                 continue;
             }
 
-            console.info(`Thread ${thread.id}: Found ${comments.value.length} comments, threadContext: ${thread.threadContext ? 'present (line comment)' : 'null (summary comment)'}`);
-
-            // Filter comments to find those authored by the Build Service and delete them
-            const buildServiceComments = comments.value.filter((comment: any) => comment.author.displayName === buildServiceName);
-            
-            if (buildServiceComments.length > 0) {
-                console.info(`Thread ${thread.id}: Found ${buildServiceComments.length} Build Service comments to delete`);
-                
-                for (let comment of buildServiceComments) {
-                    const deleted = await this.DeleteComment(thread, comment);
-                    if (deleted) {
-                        totalCommentsDeleted++;
-                        console.info(`Successfully deleted comment ${comment.id} in thread ${thread.id}`);
-                    }
-                }
-            } else {
-                // Log the authors we found for debugging
-                const authors = comments.value.map((c: any) => c.author.displayName).join(', ');
-                console.info(`Thread ${thread.id}: No Build Service comments found. Authors found: [${authors}]`);
-            }
+            const deletedInThread = await this.processThreadComments(thread, comments, buildServiceName);
+            totalCommentsDeleted += deletedInThread;
         }
 
         console.info(`Total comments deleted: ${totalCommentsDeleted}`);
