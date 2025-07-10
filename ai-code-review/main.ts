@@ -185,7 +185,7 @@ export class Main {
                 
                 // Check if this file should be reviewed based on priority
                 const filePriority = priorityMap.get(fileToReview) || 'UNKNOWN';
-                if (filePriority !== 'UNKNOWN' && !shouldReviewFile(filePriority, lowestPriorityToReview)) {
+                if (filePriority === 'UNKNOWN' || !shouldReviewFile(filePriority, lowestPriorityToReview)) {
                     console.info(`Skipping ${fileToReview} - priority ${filePriority} is below threshold ${lowestPriorityToReview}`);
                     filesSkippedByPriority++;
                     continue;
