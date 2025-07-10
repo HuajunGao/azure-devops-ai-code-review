@@ -150,9 +150,11 @@ export class ChatCompletion {
         You can use wildcard patterns (e.g., \`folder/*\`) when multiple files in the same directory have similar issues.
         
         Priority Guidelines:
-        - HIGH: Security issues, critical bugs, core logic changes, performance problems
+        - HIGH: Security issues, critical bugs, core logic changes, performance problems, typos in critical code paths
         - MEDIUM: Business logic changes, API modifications, important configuration changes
         - LOW: Styling, documentation, minor config changes, test files, formatting
+
+        NOTE: Files marked as HIGH priority will be automatically sent for detailed line-by-line review to provide specific, actionable feedback on critical issues.
         `;
         }
     }
