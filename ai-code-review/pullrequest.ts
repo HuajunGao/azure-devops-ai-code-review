@@ -264,31 +264,36 @@ export class PullRequest {
         }
     }
 
-    // Method to delete a specific comment in a thread
+    // Method to soft delete a specific comment in a thread
     public async DeleteComment(thread: any, comment: any): Promise<boolean> {
-        // Constructing the URL for deleting the comment
-        let removeCommentUrl = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments/${comment.id}?api-version=${apiVersion}`;
+        // Use soft delete by setting isDeleted to true instead of hard deletion
+        let updateCommentUrl = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments/${comment.id}?api-version=${apiVersion}`;
 
-        // Sending DELETE request to remove the comment
-        let response = await fetch(removeCommentUrl, {
-            method: 'DELETE',
+        const updateBody = {
+            isDeleted: true
+        };
+
+        // Sending PATCH request to soft delete the comment
+        let response = await fetch(updateCommentUrl, {
+            method: 'PATCH',
             headers: {
                 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`, // Auth headers
                 'Content-Type': 'application/json'
             },
+            body: JSON.stringify(updateBody),
             agent: this._httpsAgent // Use the HTTPS agent
         });
 
         // Handle response status
         if (!response.ok) {
-            tl.warning(`Failed to delete comment from url ${removeCommentUrl} the response was ${response.statusText}`); // Log warning if deletion fails
+            tl.warning(`Failed to soft delete comment from url ${updateCommentUrl} the response was ${response.statusText}`); // Log warning if deletion fails
         }
 
         return response.ok; // Return the success status
     }
 
     // Method to delete all comments made by the Build Service in the pull request
-    // Preserves comment threads that have replies from other users
+    // Uses soft deletion to preserve comments for reviewer context while cleaning up the UI
     public async DeleteComments() {
         // Getting the name of the collection from the collection URI
         let collectionName = this._collectionUri.replace('https://', '').replace('http://', '').split('/')[1];
@@ -297,7 +302,7 @@ export class PullRequest {
         // Retrieve all threads in the pull request
         let threads = await this.GetThreads();
 
-        // Iterate through each thread to retrieve and delete comments
+        // Iterate through each thread to retrieve and soft delete comments
         for (let thread of threads) {
             let comments = await this.GetComments(thread);
             
@@ -306,25 +311,15 @@ export class PullRequest {
             }
 
             const matchingComments = comments.value.filter((comment: any) => 
-                comment?.author?.displayName === buildServiceName
+                comment?.author?.displayName === buildServiceName && !comment.isDeleted
             );
             
-            // Check if thread has replies from other users (non-build service users)
-            const hasOtherReplies = comments.value.some((comment: any) => 
-                comment?.author?.displayName !== buildServiceName
-            );
-            
-            // Delete matching comments (build service comments)
+            // Soft delete matching comments (build service comments that aren't already deleted)
             for (let comment of matchingComments) {
-                await this.DeleteComment(thread, comment);
-            }
-            
-            // If no replies from other users and we deleted all comments, delete the thread
-            if (!hasOtherReplies && matchingComments.length === comments.value.length) {
-                await this.DeleteCommentThread(thread);
-                console.info(`Deleted comment thread ${thread.id} as it had no replies from users.`);
-            } else if (hasOtherReplies) {
-                console.info(`Preserving comment thread ${thread.id} because it has replies from users.`);
+                const deleted = await this.DeleteComment(thread, comment);
+                if (deleted) {
+                    console.info(`Soft deleted AI comment in thread ${thread.id} (comment ${comment.id}).`);
+                }
             }
         }
     }
@@ -386,21 +381,4 @@ export class PullRequest {
         return await commentsResponse.json(); // Return comments as JSON
     }
 
-    // Method to delete an entire comment thread
-    public async DeleteCommentThread(thread: any): Promise<boolean> {
-        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}?api-version=${apiVersion}`;
-        const response = await fetch(endpoint, {
-            method: 'DELETE',
-            headers: {
-                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
-                'Content-Type': 'application/json'
-            },
-            agent: this._httpsAgent
-        });
-        if (!response.ok) {
-            tl.warning(`Failed to delete thread ${thread.id}: ${response.statusText}`);
-            return false;
-        }
-        return true;
-    }
 }
