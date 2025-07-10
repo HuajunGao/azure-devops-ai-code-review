@@ -140,6 +140,38 @@
                 "LOW": "LOW - Review all files regardless of priority"
             },
             "helpMarkDown": "Specify the lowest priority level for files that should receive detailed line-by-line review.\n\n- **HIGH**: Only files with critical issues (security, bugs, performance) get detailed review\n- **MEDIUM**: Files with HIGH and MEDIUM priority (business logic, API changes) get detailed review\n- **LOW**: All files get detailed review regardless of priority\n\nDefault value is `HIGH` to focus on the most critical issues."
+        },
+        {
+            "name": "overwriteComments",
+            "type": "string",
+            "label": "Overwrite Comments",
+            "defaultValue": "",
+            "required": false,
+            "helpMarkDown": "Specify whether to overwrite existing comments during the code review process."
+        },
+        {
+            "name": "modelTop_p",
+            "type": "string",
+            "label": "Model Top_p",
+            "defaultValue": "1.0",
+            "required": false,
+            "helpMarkDown": "Top_p parameter for the model to control diversity in the output."
+        },
+        {
+            "name": "modelTemperature",
+            "type": "string",
+            "label": "Model Temperature",
+            "defaultValue": "1.0",
+            "required": false,
+            "helpMarkDown": "Temperature parameter for the model to control randomness in the output."
+        },
+        {
+            "name": "enableLineByLineReview",
+            "type": "boolean",
+            "label": "Enable Line By Line Review",
+            "defaultValue": true,
+            "required": false,
+            "helpMarkDown": "Specify whether to enable detailed line-by-line review of code changes. Default is true."
         }
     ],
     "execution": {
