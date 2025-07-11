@@ -168,35 +168,38 @@ export class Main {
 
         // If the enableLineByLineReview option is enabled, do line-by-line reviews
         if (enableLineByLineReview) {
-            // Extract file priorities from the summary to determine which files need detailed review
-            console.info('Extracting file priorities from summary for smart filtering...');
-            const filePriorities = this._chatCompletion.extractFilePriorities(summaryResult.summary);
-            
-            // Create a map for quick priority lookup
-            const priorityMap = new Map<string, string>();
-            filePriorities.forEach(fp => priorityMap.set(fp.fileName, fp.priority));
-            
-            // Approach 2: Generate line-by-line review for each file individually using the enhanced diff with precise line targeting
-            console.info('Generating line-by-line reviews for individual files with enhanced diff analysis...');
-            console.info(`Priority filter: Only reviewing files with priority ${lowestPriorityToReview} and above`);
+            // For multiple files, use priority-based filtering
+            let priorityMap = new Map<string, string>();
+            if (filesToReview.length > 1) {
+                console.info('Extracting file priorities from summary for smart filtering...');
+                const filePriorities = this._chatCompletion.extractFilePriorities(summaryResult.summary);
+                filePriorities.forEach(fp => priorityMap.set(fp.fileName, fp.priority));
+                console.info('Generating line-by-line reviews for individual files with enhanced diff analysis...');
+                console.info(`Priority filter: Only reviewing files with priority ${lowestPriorityToReview} and above`);
+            } else {
+                console.info('Single file detected - performing detailed line-by-line review...');
+            }
 
             for (let index = 0; index < filesToReview.length; index++) {
                 const fileToReview = filesToReview[index];
-                
-                // Check if this file should be reviewed based on priority
-                const filePriority = priorityMap.get(fileToReview) || 'UNKNOWN';
-                if (filePriority === 'UNKNOWN' || !shouldReviewFile(filePriority, lowestPriorityToReview)) {
-                    console.info(`Skipping ${fileToReview} - priority ${filePriority} is below threshold ${lowestPriorityToReview}`);
-                    filesSkippedByPriority++;
-                    continue;
+
+                // For multiple files, check priority. For single file, always review
+                if (filesToReview.length > 1) {
+                    const filePriority = priorityMap.get(fileToReview) || 'UNKNOWN';
+                    if (filePriority === 'UNKNOWN' || !shouldReviewFile(filePriority, lowestPriorityToReview)) {
+                        console.info(`Skipping ${fileToReview} - priority ${filePriority} is below threshold ${lowestPriorityToReview}`);
+                        filesSkippedByPriority++;
+                        continue;
+                    }
+                    console.info(`Reviewing ${fileToReview} - priority: ${filePriority}`);
+                } else {
+                    console.info(`Reviewing ${fileToReview} - detailed review`);
                 }
-                
-                console.info(`Reviewing ${fileToReview} - priority: ${filePriority}`);
-                
+
                 try {
                     // Get the enhanced diff with structured line data
                     const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
-                    
+
                     // Skip files with no meaningful changes
                     if (!enhancedDiff.diff || enhancedDiff.diff.trim().length === 0) {
                         console.info(`Skipping ${fileToReview} - no diff content`);
@@ -212,10 +215,10 @@ export class Main {
                     // Generate line-by-line comments using both the summary context and enhanced diff data
                     console.info(`Processing line-by-line review for file: ${fileToReview}`);
                     const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(
-                        numberedDiffText, 
+                        numberedDiffText,
                         fileToReview
                     );
-                    
+
                     // Track tokens for line review
                     promptTokensTotal += lineReviewResult.promptTokens;
                     completionTokensTotal += lineReviewResult.completionTokens;
@@ -224,44 +227,44 @@ export class Main {
                     if (lineReviewResult.comments && lineReviewResult.comments.length > 0) {
                         // Prepare changed line data for validation
                         const allChangedLines = [...enhancedDiff.addedLines, ...enhancedDiff.removedLines]
-                                               .map(line => line.lineNumber)
-                                               .sort((a, b) => a - b);
-                        
+                            .map(line => line.lineNumber)
+                            .sort((a, b) => a - b);
+
                         if (allChangedLines.length === 0) {
                             console.warn(`No changed lines found for ${fileToReview}, skipping line comments`);
                             continue;
                         }
-                        
+
                         const minChangedLine = allChangedLines[0];
                         const maxChangedLine = allChangedLines[allChangedLines.length - 1];
-                        
+
                         for (const lineComment of lineReviewResult.comments) {
                             if (lineComment.comment && lineComment.comment.indexOf('NO_COMMENT') < 0) {
                                 // Enhanced validation using actual diff data
                                 if (lineComment.startLine > 0 && lineComment.endLine > 0) {
                                     let validStartLine = lineComment.startLine;
                                     let validEndLine = lineComment.endLine;
-                                    
+
                                     // Validate start line against actual changes
                                     const isValidStartLine = enhancedDiff.addedLines.some(line => line.lineNumber === validStartLine) ||
-                                                            enhancedDiff.removedLines.some(line => line.lineNumber === validStartLine);
-                                    
+                                        enhancedDiff.removedLines.some(line => line.lineNumber === validStartLine);
+
                                     // Validate end line against actual changes
                                     const isValidEndLine = enhancedDiff.addedLines.some(line => line.lineNumber === validEndLine) ||
-                                                          enhancedDiff.removedLines.some(line => line.lineNumber === validEndLine);
-                                    
+                                        enhancedDiff.removedLines.some(line => line.lineNumber === validEndLine);
+
                                     // Correct start line if needed
                                     if (!isValidStartLine || validStartLine < minChangedLine) {
                                         console.warn(`Invalid startLine ${validStartLine} for ${lineComment.fileName}, correcting to first changed line ${minChangedLine}`);
                                         validStartLine = minChangedLine;
                                     }
-                                    
+
                                     // Correct end line if needed (independently)
                                     if (!isValidEndLine || validEndLine > maxChangedLine || validEndLine < validStartLine) {
                                         console.warn(`Invalid endLine ${validEndLine} for ${lineComment.fileName}, correcting to last changed line ${maxChangedLine}`);
                                         validEndLine = maxChangedLine;
                                     }
-                                    
+
                                     console.info(`Adding comment for ${lineComment.fileName} from line ${validStartLine} to ${validEndLine}`);
                                     await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine);
                                 } else {
@@ -308,8 +311,8 @@ export class Main {
         // Prepare and add the summary comment
         let comment = summaryResult.summary;
         
-        // Add priority filter results to the comment if line-by-line review was enabled
-        if (enableLineByLineReview) {
+        // For single files, we don't need to show the smart review summary
+        if (enableLineByLineReview && filesToReview.length > 1) {
             const totalFiles = filesToReview.length;
             const reviewedFiles = totalFiles - filesSkippedByPriority;
             const tokenSavings = Math.round((filesSkippedByPriority / totalFiles) * 100);
