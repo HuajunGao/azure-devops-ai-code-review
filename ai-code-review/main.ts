@@ -97,57 +97,81 @@ export class Main {
         // Get the list of changed files to review
         let filesToReview = await this._repository.GetChangedFiles(fileExtensions, filesToExclude, foldersToExclude);
 
-        // Optional incremental narrowing using PR iterations (latest vs previous)
-        // and capture previous AI threads BEFORE deletion so we can acknowledge fixes later.
+        // Determine iteration mode and gather context for follow-up when applicable
         let previousAiThreadsByFile = new Map<string, any[]>();
+        let mode: 'first' | 'followup' = 'first';
+        let latestIterationId: number | null = null;
+        let previousIterationId: number | null = null;
+        let changedPaths: Set<string> | null = null;
+        let previousSummaryContent: string | null = null;
         try {
             const iterations = await this._pullRequest.getIterations();
-            if (iterations?.value?.length >= 2) {
+            const count = iterations?.value?.length || 0;
+            console.info(`PR iterations found: ${count}`);
+            if (count >= 2) {
                 const sorted = [...iterations.value].sort((a: any, b: any) => b.id - a.id);
-                const latest = sorted[0];
-                const previous = sorted[1];
+                latestIterationId = sorted[0].id;
+                previousIterationId = sorted[1].id;
+                mode = 'followup';
+                console.info(`Operating in FOLLOW-UP mode (latest=${latestIterationId}, previous=${previousIterationId})`);
 
-                const iterChanges = await this._pullRequest.getIterationChanges(previous.id, latest.id);
+                const iterChanges = await this._pullRequest.getIterationChanges(previousIterationId!, latestIterationId!);
                 const changeEntries = iterChanges?.changeEntries || iterChanges?.value || [];
-                const changedPaths = new Set<string>();
+                changedPaths = new Set<string>();
                 for (const entry of changeEntries) {
                     const path: string | undefined = entry?.item?.path;
                     const type: string | undefined = entry?.item?.gitObjectType;
                     const changeType: string | undefined = entry?.changeType;
                     if (!path || type !== 'blob' || changeType === 'delete') continue;
-                    // Normalize to repo-style path without leading '/'
-                    changedPaths.add(path.startsWith('/') ? path.substring(1) : path);
+                    const normalized = path.startsWith('/') ? path.substring(1) : path;
+                    changedPaths.add(normalized);
                 }
+                console.info(`Changed paths since last iteration: ${changedPaths.size}`);
 
                 if (changedPaths.size > 0) {
                     const beforeCount = filesToReview.length;
-                    filesToReview = filesToReview.filter(f => changedPaths.has(f));
-                    console.info(`Incremental filter: ${filesToReview.length}/${beforeCount} files intersect with last iteration changes.`);
+                    filesToReview = filesToReview.filter(f => changedPaths!.has(f));
+                    console.info(`Incremental filter applied: ${filesToReview.length}/${beforeCount} files to review (changed only).`);
                 }
 
-                // Gather previous AI (Build Service) threads on the previous iteration by file
+                // Gather previous AI (Build Service) threads on the previous iteration by file and capture prior summary
                 const threads = await this._pullRequest.GetThreads();
                 const buildServiceName = getBuildServiceName();
-
+                console.info(`Scanning ${threads?.length ?? 0} PR threads for prior AI comments...`);
                 for (const thread of threads) {
-                    const filePath = thread?.threadContext?.filePath as string | undefined;
                     const itCtx = thread?.pullRequestThreadContext?.iterationContext;
-                    if (!filePath || !itCtx || itCtx.firstComparingIteration !== previous.id) continue;
+                    const comments = Array.isArray(thread?.comments) ? thread.comments : [];
+                    const hasAi = comments.some((c: any) => c?.author?.displayName === buildServiceName);
+                    if (!hasAi) continue;
 
-                    // Only consider threads with at least one Build Service comment
-                    const hasAiComment = Array.isArray(thread.comments)
-                        ? thread.comments.some((c: any) => c?.author?.displayName === buildServiceName)
-                        : false;
-                    if (!hasAiComment) continue;
+                    const filePath = thread?.threadContext?.filePath as string | undefined;
+                    if (filePath && itCtx && itCtx.firstComparingIteration === previousIterationId) {
+                        const normalized = filePath.startsWith('/') ? filePath.substring(1) : filePath;
+                        const list = previousAiThreadsByFile.get(normalized) ?? [];
+                        list.push(thread);
+                        previousAiThreadsByFile.set(normalized, list);
+                    }
 
-                    const normalized = filePath.startsWith('/') ? filePath.substring(1) : filePath;
-                    const list = previousAiThreadsByFile.get(normalized) ?? [];
-                    list.push(thread);
-                    previousAiThreadsByFile.set(normalized, list);
+                    // Capture a previous AI summary from a general (repo-level) thread if available
+                    if (!filePath && !previousSummaryContent) {
+                        for (let i = comments.length - 1; i >= 0; i--) {
+                            const c = comments[i];
+                            if (c?.author?.displayName === buildServiceName && typeof c?.content === 'string') {
+                                previousSummaryContent = c.content;
+                                console.info(`Captured previous AI summary from a general thread.`);
+                                break;
+                            }
+                        }
+                    }
                 }
+                console.info(`Collected previous AI threads for ${previousAiThreadsByFile.size} files.`);
+            } else {
+                mode = 'first';
+                console.info(`Operating in FIRST-ITERATION mode.`);
             }
         } catch (e) {
-            console.warn(`Incremental narrowing skipped due to error: ${e}`);
+            console.warn(`Iteration context discovery failed, defaulting to FIRST-ITERATION mode. Error: ${e}`);
+            mode = 'first';
         }
 
         // Early exit if no files to review
@@ -170,9 +194,16 @@ export class Main {
             filesToReview.length
         );
 
-        // Clear existing comments from the pull request (after capturing previous threads)
-        if (!enableFollowUpReview) {
-            await this._pullRequest.DeleteComments();
+        // Clear existing comments based on mode
+        if (mode === 'first') {
+            if (overwriteComments) {
+                console.info(`overwriteComments is set; deleting existing PR comments before review.`);
+                await this._pullRequest.DeleteComments();
+            }
+        } else {
+            if (overwriteComments) {
+                console.info(`overwriteComments is set but we are in FOLLOW-UP mode; preserving previous comments for context.`);
+            }
         }
 
         // Set progress for the task
@@ -183,46 +214,72 @@ export class Main {
         let completionTokensTotal = 0;
         let filesSkippedByPriority = 0;
 
-        // Approach 1: Generate summary-only review for all files combined using enhanced diff
-        console.info('Generating summary for all files combined using enhanced numbered diff...');
-        let fullNumberedDiff = '';
-        
-        try {
-            // Build the full numbered diff from all files using enhanced diff
-            for (const fileToReview of filesToReview) {
-                const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
-                if (enhancedDiff.numberedDiff && enhancedDiff.numberedDiff.length > 0) {
-                    const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
-                    fullNumberedDiff += `\n\n--- ${fileToReview} ---\n${numberedDiffText}`;
-                    console.info(`Added enhanced diff for ${fileToReview}: ${enhancedDiff.addedLines.length} additions, ${enhancedDiff.removedLines.length} deletions`);
-                } else {
-                    console.warn(`No enhanced diff content found for file: ${fileToReview}`);
+        // Generate appropriate summary based on mode
+        let summaryResult: { summary: string, promptTokens: number, completionTokens: number } = { summary: '', promptTokens: 0, completionTokens: 0 };
+        if (mode === 'first') {
+            console.info('FIRST-ITERATION: Generating summary for all files using enhanced numbered diff...');
+            let fullNumberedDiff = '';
+            try {
+                for (const fileToReview of filesToReview) {
+                    const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
+                    if (enhancedDiff.numberedDiff && enhancedDiff.numberedDiff.length > 0) {
+                        const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
+                        fullNumberedDiff += `\n\n--- ${fileToReview} ---\n${numberedDiffText}`;
+                        console.info(`Diff collected for ${fileToReview}: +${enhancedDiff.addedLines.length}/-${enhancedDiff.removedLines.length}`);
+                    } else {
+                        console.warn(`No enhanced diff content found for file: ${fileToReview}`);
+                    }
                 }
-            }
-
-            // Check if we have any diff content to review
-            if (!fullNumberedDiff || fullNumberedDiff.trim().length === 0) {
-                console.info("No diff content found in any files.");
-                tl.setResult(tl.TaskResult.Skipped, "No code changes to review.");
+                if (!fullNumberedDiff || fullNumberedDiff.trim().length === 0) {
+                    console.info('No diff content found in any files.');
+                    tl.setResult(tl.TaskResult.Skipped, 'No code changes to review.');
+                    return;
+                }
+            } catch (error) {
+                console.error(`Error building full enhanced diff: ${error}`);
+                tl.setResult(tl.TaskResult.Failed, `Failed to retrieve enhanced file diffs: ${error}`);
                 return;
             }
-
-        } catch (error) {
-            console.error(`Error building full enhanced diff: ${error}`);
-            tl.setResult(tl.TaskResult.Failed, `Failed to retrieve enhanced file diffs: ${error}`);
-            return;
-        }
-
-        // Generate summary for the full enhanced diff
-        let summaryResult;
-        try {
-            summaryResult = await this._chatCompletion.GenerateSummary(fullNumberedDiff, 'Full Enhanced Diff');
-            promptTokensTotal += summaryResult.promptTokens;
-            completionTokensTotal += summaryResult.completionTokens;
-        } catch (error) {
-            console.error(`Error generating summary: ${error}`);
-            tl.setResult(tl.TaskResult.Failed, `Failed to generate code review summary: ${error}`);
-            return;
+            try {
+                summaryResult = await this._chatCompletion.GenerateSummary(fullNumberedDiff, 'Full Enhanced Diff');
+                promptTokensTotal += summaryResult.promptTokens;
+                completionTokensTotal += summaryResult.completionTokens;
+            } catch (error) {
+                console.error(`Error generating summary: ${error}`);
+                tl.setResult(tl.TaskResult.Failed, `Failed to generate code review summary: ${error}`);
+                return;
+            }
+        } else {
+            console.info('FOLLOW-UP: Generating incremental summary for changed files only...');
+            let incrementalNumberedDiff = '';
+            try {
+                for (const fileToReview of filesToReview) {
+                    const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
+                    if (enhancedDiff.numberedDiff && enhancedDiff.numberedDiff.length > 0) {
+                        const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
+                        incrementalNumberedDiff += `\n\n--- ${fileToReview} ---\n${numberedDiffText}`;
+                        console.info(`Incremental diff collected for ${fileToReview}: +${enhancedDiff.addedLines.length}/-${enhancedDiff.removedLines.length}`);
+                    }
+                }
+                if (!incrementalNumberedDiff || incrementalNumberedDiff.trim().length === 0) {
+                    console.info('No changes detected since last iteration. Skipping review.');
+                    tl.setResult(tl.TaskResult.Skipped, 'No incremental changes to review.');
+                    return;
+                }
+            } catch (error) {
+                console.error(`Error building incremental enhanced diff: ${error}`);
+                tl.setResult(tl.TaskResult.Failed, `Failed to retrieve incremental diffs: ${error}`);
+                return;
+            }
+            try {
+                summaryResult = await this._chatCompletion.GenerateIncrementalSummary(incrementalNumberedDiff, previousSummaryContent, 'Incremental Changes');
+                promptTokensTotal += summaryResult.promptTokens;
+                completionTokensTotal += summaryResult.completionTokens;
+            } catch (error) {
+                console.error(`Error generating incremental summary: ${error}`);
+                tl.setResult(tl.TaskResult.Failed, `Failed to generate incremental summary: ${error}`);
+                return;
+            }
         }
 
         // If the enableLineByLineReview option is enabled, do line-by-line reviews
@@ -271,14 +328,44 @@ export class Main {
                     // Use the numbered diff for better AI analysis
                     const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
 
-                    // Generate line-by-line comments using both the summary context and enhanced diff data
+                    // FOLLOW-UP mode: run follow-up early when there is prior AI feedback
+                    if (mode === 'followup' && enableFollowUpReview) {
+                        const prevThreads = previousAiThreadsByFile.get(fileToReview) || [];
+                        if (prevThreads.length > 0) {
+                            console.info(`FOLLOW-UP: Running follow-up review for ${fileToReview} (prior AI threads: ${prevThreads.length})`);
+                            const priorFeedback: string[] = [];
+                            for (const thread of prevThreads) {
+                                if (Array.isArray(thread.comments)) {
+                                    for (const c of thread.comments) {
+                                        if (c?.content) priorFeedback.push(String(c.content));
+                                    }
+                                }
+                            }
+                            const followUp = await this._chatCompletion.PerformFollowUpReview(priorFeedback, numberedDiffText, fileToReview);
+                            promptTokensTotal += followUp.promptTokens;
+                            completionTokensTotal += followUp.completionTokens;
+                            if (followUp.acknowledgement && followUp.acknowledgement.trim().length > 0) {
+                                await this._pullRequest.AddComment(fileToReview, followUp.acknowledgement, 1, 1);
+                            }
+                            if (followUp.comments && followUp.comments.length > 0) {
+                                for (const fc of followUp.comments) {
+                                    await this._pullRequest.AddComment(fc.fileName, fc.comment, fc.startLine, fc.endLine);
+                                }
+                            }
+                            // Skip normal line-by-line to save tokens in follow-up mode for files with prior feedback
+                            continue;
+                        } else {
+                            console.info(`FOLLOW-UP: No prior AI threads for ${fileToReview}; skipping line-by-line to save tokens.`);
+                            continue;
+                        }
+                    }
+
+                    // FIRST-ITERATION or follow-up without follow-up enabled: run normal line-by-line
                     console.info(`Processing line-by-line review for file: ${fileToReview}`);
                     const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(
                         numberedDiffText,
                         fileToReview
                     );
-
-                    // Track tokens for line review
                     promptTokensTotal += lineReviewResult.promptTokens;
                     completionTokensTotal += lineReviewResult.completionTokens;
 
@@ -334,34 +421,6 @@ export class Main {
                         console.info(`Completed line review for ${fileToReview} - Added ${lineReviewResult.comments.length} line comments`);
                     } else {
                         console.info(`No line comments generated for ${fileToReview}`);
-                        const prevThreads = previousAiThreadsByFile.get(fileToReview) || [];
-                        if (enableFollowUpReview && prevThreads.length > 0) {
-                            // Compile prior feedback strings from thread comments
-                            const priorFeedback: string[] = [];
-                            for (const thread of prevThreads) {
-                                if (Array.isArray(thread.comments)) {
-                                    for (const c of thread.comments) {
-                                        if (c?.content) priorFeedback.push(String(c.content));
-                                    }
-                                }
-                            }
-
-                            // Run a lightweight follow-up review to decide acknowledgment vs new comments
-                            const followUp = await this._chatCompletion.PerformFollowUpReview(priorFeedback, numberedDiffText, fileToReview);
-                            promptTokensTotal += followUp.promptTokens;
-                            completionTokensTotal += followUp.completionTokens;
-
-                            if (followUp.acknowledgement && followUp.acknowledgement.trim().length > 0) {
-                                await this._pullRequest.AddComment(fileToReview, followUp.acknowledgement, 1, 1);
-                            }
-                            if (followUp.comments && followUp.comments.length > 0) {
-                                for (const fc of followUp.comments) {
-                                    await this._pullRequest.AddComment(fc.fileName, fc.comment, fc.startLine, fc.endLine);
-                                }
-                            }
-                        } else if (!enableFollowUpReview && prevThreads.length > 0) {
-                            console.info(`Follow-up review disabled; skipping acknowledgment for ${fileToReview}.`);
-                        }
                     }
 
                 } catch (error) {

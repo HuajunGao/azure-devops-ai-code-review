@@ -197,6 +197,54 @@ export class ChatCompletion {
         };
     }
 
+    /**
+     * Generates a concise summary focusing on changes since the previous iteration,
+     * optionally leveraging the previous AI summary as context.
+     */
+    public async GenerateIncrementalSummary(
+        incrementalDiff: string,
+        previousSummary: string | null,
+        label: string = 'Changes Since Last Iteration'
+    ): Promise<{ summary: string, promptTokens: number, completionTokens: number }> {
+        const incrementalSystemPrompt = `You are a code reviewer providing a FOLLOW-UP summary for incremental changes only.
+        Goal:
+        - Summarize only what changed since the previous iteration.
+        - If prior issues appear addressed, briefly acknowledge that in the summary.
+        - Highlight newly introduced risks, regressions, or remaining concerns.
+
+        ${this.baseReviewCriteria}
+
+        ${this.diffFormatDescription}
+
+        Response should be concise markdown with headings and bullet points. Keep it focused on deltas.`;
+
+        const userContent = `PREVIOUS AI SUMMARY (if any):\n${previousSummary ?? '(none)'}\n\nINCREMENTAL NUMBERED DIFF (${label}):\n${incrementalDiff}`;
+
+        if (this.doesMessageExceedTokenLimit(userContent + incrementalSystemPrompt, this._maxTokens)) {
+            tl.warning(`Unable to generate incremental summary as it exceeds token limits.`);
+            return { summary: '', promptTokens: 0, completionTokens: 0 };
+        }
+
+        const response = await this._openAi.chat.completions.create({
+            messages: [
+                { role: 'system', content: incrementalSystemPrompt },
+                { role: 'user', content: userContent }
+            ],
+            temperature: this.modelTemperature,
+            top_p: this.modelTop_p,
+            model: ''
+        });
+
+        const tokenUsage = response.usage;
+        console.info(`Incremental summary usage: ${JSON.stringify(tokenUsage)}`);
+
+        return {
+            summary: response.choices[0].message.content ?? '',
+            promptTokens: tokenUsage?.prompt_tokens ?? 0,
+            completionTokens: tokenUsage?.completion_tokens ?? 0
+        };
+    }
+
     public async PerformLineByLineReview(diff: string, fileName: string): Promise<{ comments: { fileName: string, startLine: number, endLine: number, comment: string }[], promptTokens: number, completionTokens: number }> {
         // Check token limits before processing
         if (this.doesMessageExceedTokenLimit(diff + this.lineReviewSystemPrompt, this._maxTokens)) {
