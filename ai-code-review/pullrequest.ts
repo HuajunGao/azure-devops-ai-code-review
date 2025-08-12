@@ -1,6 +1,7 @@
 import * as tl from "azure-pipelines-task-lib/task";
 import { Agent } from "https";
 import fetch from 'node-fetch';
+import { getBuildServiceName } from './utils/devops';
 
 const apiVersion = '5.0-preview.1';
 
@@ -60,8 +61,7 @@ export class PullRequest {
         return await response.json();
     }
 
-    // Method to get pull request iterations
-    private async getPullRequestIterations(): Promise<any> {
+    public async getIterations(): Promise<any> {
         if (this._cachedIterations) {
             return this._cachedIterations;
         }
@@ -92,6 +92,27 @@ export class PullRequest {
         }
         
         return iterations;
+    }
+
+    // Get the changes between two iterations (base vs target)
+
+    public async getIterationChanges(baseIterationId: number, targetIterationId: number): Promise<any> {
+        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations/${baseIterationId}/changes?compareTo=${targetIterationId}&api-version=6.0`;
+        
+        const response = await fetch(endpoint, {
+            headers: {
+                'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
+                'Content-Type': 'application/json'
+            },
+            agent: this._httpsAgent
+        });
+
+        if (!response.ok) {
+            console.error(`Failed to get iteration changes: ${response.status} ${response.statusText}`);
+            return null;
+        }
+
+        return await response.json();
     }
 
     // Method to fetch changes for each iteration separately
@@ -185,7 +206,7 @@ export class PullRequest {
             let fileChangeTrackingId = 1; // Default fallback
             if (fileName.length > 0) {
                 const normalizedFilePath = fileName.startsWith('/') ? fileName : `/${fileName}`;
-                const iterations = await this.getPullRequestIterations();
+                const iterations = await this.getIterations();
                 if (iterations) {
                     fileChangeTrackingId = this.getFileChangeTrackingId(iterations, normalizedFilePath);
                 }
@@ -333,9 +354,7 @@ export class PullRequest {
 
     // Method to delete all comments made by the Build Service in the pull request
     public async DeleteComments() {
-        // Getting the name of the collection from the collection URI
-        let collectionName = this._collectionUri.replace('https://', '').replace('http://', '').split('/')[1];
-        let buildServiceName = `${tl.getVariable('System.TeamProject')} Build Service (${collectionName})`; // Construct build service name
+        const buildServiceName = getBuildServiceName();
 
         console.info(`Looking for comments by: "${buildServiceName}"`);
 

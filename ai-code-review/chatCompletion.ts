@@ -494,5 +494,84 @@ export class ChatCompletion {
         return null;
     }
 
+    /**
+     * Performs a follow-up review by comparing previous AI feedback with the latest diff for a file.
+     * Returns an acknowledgement (if issues appear resolved) and/or new comments if concerns remain.
+     */
+    public async PerformFollowUpReview(
+        previousComments: string[],
+        numberedDiffText: string,
+        fileName: string
+    ): Promise<{ acknowledgement: string; comments: { fileName: string, startLine: number, endLine: number, comment: string }[]; promptTokens: number; completionTokens: number }> {
+        // Quick token guard
+        const followUpSystemPrompt = `You are a code reviewer performing a FOLLOW-UP review.
+        Goal:
+        - Check the new diff against the PRIOR FEEDBACK listed below.
+        - If the issues seem ADDRESSED, write a short, positive one-line acknowledgement (max 1 sentence).
+        - If some issues remain, provide SPECIFIC line comments (JSON) for remaining problems only.
+
+        ${this.baseReviewCriteria}
+
+        ${this.diffFormatDescription}
+
+        RESPONSE FORMAT (JSON):
+        {
+        "acknowledgement": "string (empty if none)",
+        "comments": [
+            { "startLine": 10, "endLine": 10, "comment": "Remaining issue details" }
+        ]
+        }
+
+        Rules:
+        - If everything looks good, prefer acknowledgement and set comments to [].
+        - If you find remaining issues, set acknowledgement to empty string and provide comments only for the remaining issues.
+        - Keep comments focused and non-duplicative with prior feedback that appears resolved.`;
+
+        const userContent = `PRIOR FEEDBACK (from previous review):\n${previousComments.map((c, i) => `(${i + 1}) ${c}`).join('\n')}\n\nLATEST NUMBERED DIFF for ${fileName}:\n${numberedDiffText}`;
+
+        if (this.doesMessageExceedTokenLimit(userContent + followUpSystemPrompt, this._maxTokens)) {
+            tl.warning(`Unable to perform follow-up review for ${fileName} as it exceeds token limits.`);
+            return { acknowledgement: '', comments: [], promptTokens: 0, completionTokens: 0 };
+        }
+
+        const response = await this._openAi.chat.completions.create({
+            messages: [
+                { role: 'system', content: followUpSystemPrompt },
+                { role: 'user', content: userContent }
+            ],
+            temperature: this.modelTemperature,
+            top_p: this.modelTop_p,
+            model: ''
+        });
+
+        const tokenUsage = response.usage;
+        let acknowledgement = '';
+        let comments: { fileName: string, startLine: number, endLine: number, comment: string }[] = [];
+        const content = response.choices[0].message.content ?? '';
+
+        try {
+            const parsed = JSON.parse(content);
+            if (typeof parsed.acknowledgement === 'string') {
+                acknowledgement = parsed.acknowledgement.trim();
+            }
+            if (Array.isArray(parsed.comments)) {
+                comments = parsed.comments.map((item: any) => ({
+                    fileName,
+                    startLine: parseInt(item.startLine || item.lineNumber),
+                    endLine: parseInt(item.endLine || item.lineNumber),
+                    comment: item.comment
+                }));
+            }
+        } catch (e) {
+            console.warn(`Follow-up review JSON parsing failed for ${fileName}: ${e}`);
+        }
+
+        return {
+            acknowledgement,
+            comments: this.consolidateLineComments(comments),
+            promptTokens: tokenUsage?.prompt_tokens ?? 0,
+            completionTokens: tokenUsage?.completion_tokens ?? 0
+        };
+    }
 }
 

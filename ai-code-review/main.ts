@@ -3,6 +3,7 @@ import { AzureOpenAI } from 'openai';
 import { ChatCompletion } from './chatCompletion';
 import { Repository } from './repository';
 import { PullRequest } from './pullrequest';
+import { getBuildServiceName } from './utils/devops';
 import "@azure/openai/types";
 
 export class Main {
@@ -91,6 +92,59 @@ export class Main {
         // Get the list of changed files to review
         let filesToReview = await this._repository.GetChangedFiles(fileExtensions, filesToExclude, foldersToExclude);
 
+        // Optional incremental narrowing using PR iterations (latest vs previous)
+        // and capture previous AI threads BEFORE deletion so we can acknowledge fixes later.
+        let previousAiThreadsByFile = new Map<string, any[]>();
+        try {
+            const iterations = await this._pullRequest.getIterations();
+            if (iterations?.value?.length >= 2) {
+                const sorted = [...iterations.value].sort((a: any, b: any) => b.id - a.id);
+                const latest = sorted[0];
+                const previous = sorted[1];
+
+                const iterChanges = await this._pullRequest.getIterationChanges(previous.id, latest.id);
+                const changeEntries = iterChanges?.changeEntries || iterChanges?.value || [];
+                const changedPaths = new Set<string>();
+                for (const entry of changeEntries) {
+                    const path: string | undefined = entry?.item?.path;
+                    const type: string | undefined = entry?.item?.gitObjectType;
+                    const changeType: string | undefined = entry?.changeType;
+                    if (!path || type !== 'blob' || changeType === 'delete') continue;
+                    // Normalize to repo-style path without leading '/'
+                    changedPaths.add(path.startsWith('/') ? path.substring(1) : path);
+                }
+
+                if (changedPaths.size > 0) {
+                    const beforeCount = filesToReview.length;
+                    filesToReview = filesToReview.filter(f => changedPaths.has(f));
+                    console.info(`Incremental filter: ${filesToReview.length}/${beforeCount} files intersect with last iteration changes.`);
+                }
+
+                // Gather previous AI (Build Service) threads on the previous iteration by file
+                const threads = await this._pullRequest.GetThreads();
+                const buildServiceName = getBuildServiceName();
+
+                for (const thread of threads) {
+                    const filePath = thread?.threadContext?.filePath as string | undefined;
+                    const itCtx = thread?.pullRequestThreadContext?.iterationContext;
+                    if (!filePath || !itCtx || itCtx.firstComparingIteration !== previous.id) continue;
+
+                    // Only consider threads with at least one Build Service comment
+                    const hasAiComment = Array.isArray(thread.comments)
+                        ? thread.comments.some((c: any) => c?.author?.displayName === buildServiceName)
+                        : false;
+                    if (!hasAiComment) continue;
+
+                    const normalized = filePath.startsWith('/') ? filePath.substring(1) : filePath;
+                    const list = previousAiThreadsByFile.get(normalized) ?? [];
+                    list.push(thread);
+                    previousAiThreadsByFile.set(normalized, list);
+                }
+            }
+        } catch (e) {
+            console.warn(`Incremental narrowing skipped due to error: ${e}`);
+        }
+
         // Early exit if no files to review
         if (!filesToReview || filesToReview.length === 0) {
             console.info("No files found to review based on the specified filters.");
@@ -111,7 +165,7 @@ export class Main {
             filesToReview.length
         );
 
-        // Clear existing comments from the pull request
+        // Clear existing comments from the pull request (after capturing previous threads)
         if (overwriteComments) {
             await this._pullRequest.DeleteComments();
         }
@@ -167,7 +221,7 @@ export class Main {
         }
 
         // If the enableLineByLineReview option is enabled, do line-by-line reviews
-        if (enableLineByLineReview) {
+    if (enableLineByLineReview) {
             // For multiple files, use priority-based filtering
             let priorityMap = new Map<string, string>();
             if (filesToReview.length > 1) {
@@ -275,6 +329,32 @@ export class Main {
                         console.info(`Completed line review for ${fileToReview} - Added ${lineReviewResult.comments.length} line comments`);
                     } else {
                         console.info(`No line comments generated for ${fileToReview}`);
+                        const prevThreads = previousAiThreadsByFile.get(fileToReview) || [];
+                        if (prevThreads.length > 0) {
+                            // Compile prior feedback strings from thread comments
+                            const priorFeedback: string[] = [];
+                            for (const thread of prevThreads) {
+                                if (Array.isArray(thread.comments)) {
+                                    for (const c of thread.comments) {
+                                        if (c?.content) priorFeedback.push(String(c.content));
+                                    }
+                                }
+                            }
+
+                            // Run a lightweight follow-up review to decide acknowledgment vs new comments
+                            const followUp = await this._chatCompletion.PerformFollowUpReview(priorFeedback, numberedDiffText, fileToReview);
+                            promptTokensTotal += followUp.promptTokens;
+                            completionTokensTotal += followUp.completionTokens;
+
+                            if (followUp.acknowledgement && followUp.acknowledgement.trim().length > 0) {
+                                await this._pullRequest.AddComment(fileToReview, followUp.acknowledgement, 1, 1);
+                            }
+                            if (followUp.comments && followUp.comments.length > 0) {
+                                for (const fc of followUp.comments) {
+                                    await this._pullRequest.AddComment(fc.fileName, fc.comment, fc.startLine, fc.endLine);
+                                }
+                            }
+                        }
                     }
 
                 } catch (error) {
