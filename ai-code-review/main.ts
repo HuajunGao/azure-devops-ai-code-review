@@ -299,25 +299,25 @@ export class Main {
                                     let validStartLine = lineComment.startLine;
                                     let validEndLine = lineComment.endLine;
 
-                                    // Validate start line against actual changes
-                                    const isValidStartLine = enhancedDiff.addedLines.some(line => line.lineNumber === validStartLine) ||
-                                        enhancedDiff.removedLines.some(line => line.lineNumber === validStartLine);
+                                    // // Validate start line against actual changes
+                                    // const isValidStartLine = enhancedDiff.addedLines.some(line => line.lineNumber === validStartLine) ||
+                                    //     enhancedDiff.removedLines.some(line => line.lineNumber === validStartLine);
 
-                                    // Validate end line against actual changes
-                                    const isValidEndLine = enhancedDiff.addedLines.some(line => line.lineNumber === validEndLine) ||
-                                        enhancedDiff.removedLines.some(line => line.lineNumber === validEndLine);
+                                    // // Validate end line against actual changes
+                                    // const isValidEndLine = enhancedDiff.addedLines.some(line => line.lineNumber === validEndLine) ||
+                                    //     enhancedDiff.removedLines.some(line => line.lineNumber === validEndLine);
 
-                                    // Correct start line if needed
-                                    if (!isValidStartLine || validStartLine < minChangedLine) {
-                                        console.warn(`Invalid startLine ${validStartLine} for ${lineComment.fileName}, correcting to first changed line ${minChangedLine}`);
-                                        validStartLine = minChangedLine;
-                                    }
+                                    // // Correct start line if needed
+                                    // if (!isValidStartLine || validStartLine < minChangedLine) {
+                                    //     console.warn(`Invalid startLine ${validStartLine} for ${lineComment.fileName}, correcting to first changed line ${minChangedLine}`);
+                                    //     validStartLine = minChangedLine;
+                                    // }
 
-                                    // Correct end line if needed (independently)
-                                    if (!isValidEndLine || validEndLine > maxChangedLine || validEndLine < validStartLine) {
-                                        console.warn(`Invalid endLine ${validEndLine} for ${lineComment.fileName}, correcting to last changed line ${maxChangedLine}`);
-                                        validEndLine = maxChangedLine;
-                                    }
+                                    // // Correct end line if needed (independently)
+                                    // if (!isValidEndLine || validEndLine > maxChangedLine || validEndLine < validStartLine) {
+                                    //     console.warn(`Invalid endLine ${validEndLine} for ${lineComment.fileName}, correcting to last changed line ${maxChangedLine}`);
+                                    //     validEndLine = maxChangedLine;
+                                    // }
 
                                     console.info(`Adding comment for ${lineComment.fileName} from line ${validStartLine} to ${validEndLine}`);
                                     await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine);
