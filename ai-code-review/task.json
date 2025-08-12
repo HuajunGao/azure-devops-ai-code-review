@@ -172,6 +172,14 @@
             "defaultValue": true,
             "required": false,
             "helpMarkDown": "Specify whether to enable detailed line-by-line review of code changes. Default is true."
+        },
+        {
+            "name": "enableFollowUpReview",
+            "type": "boolean",
+            "label": "Enable Follow-up Review",
+            "defaultValue": true,
+            "required": false,
+            "helpMarkDown": "When enabled, if a file had previous AI feedback and the current iteration yields no new line comments, the task will run a lightweight follow-up check to either acknowledge fixes or suggest minimal remaining changes. Default is true."
         }
     ],
     "execution": {

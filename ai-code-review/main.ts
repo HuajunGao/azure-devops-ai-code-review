@@ -41,6 +41,11 @@ export class Main {
         const enableLineByLineReview: boolean = _enableInput !== undefined
             ? tl.getBoolInput('enableLineByLineReview', false)
             : true;
+        // Determine if follow-up review input was provided; default to true when not set
+        const _enableFollowUpInput = tl.getInput('enableFollowUpReview', false);
+        const enableFollowUpReview: boolean = _enableFollowUpInput !== undefined
+            ? tl.getBoolInput('enableFollowUpReview', false)
+            : true;
         const addCostToComments = tl.getBoolInput('addCostToComments', false); // Option to include cost in comments
         const overwriteComments = tl.getInput('overwriteComments', false)!;
         const modelTop_p = parseFloat(tl.getInput('modelTop_p', false) ?? '1.0'); // Model Top_p
@@ -330,7 +335,7 @@ export class Main {
                     } else {
                         console.info(`No line comments generated for ${fileToReview}`);
                         const prevThreads = previousAiThreadsByFile.get(fileToReview) || [];
-                        if (prevThreads.length > 0) {
+                        if (enableFollowUpReview && prevThreads.length > 0) {
                             // Compile prior feedback strings from thread comments
                             const priorFeedback: string[] = [];
                             for (const thread of prevThreads) {
@@ -354,6 +359,8 @@ export class Main {
                                     await this._pullRequest.AddComment(fc.fileName, fc.comment, fc.startLine, fc.endLine);
                                 }
                             }
+                        } else if (!enableFollowUpReview && prevThreads.length > 0) {
+                            console.info(`Follow-up review disabled; skipping acknowledgment for ${fileToReview}.`);
                         }
                     }
 
