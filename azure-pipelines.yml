@@ -25,30 +25,59 @@ steps:
   displayName: 'npm install'
 
 - script: |
-    # Check if the last commit was a version bump commit
+    # Make sure local tags are up to date
+    git fetch --tags --prune origin || true
+
     LAST_COMMIT_MSG=$(git log -1 --pretty=format:"%s")
-    if [[ "$LAST_COMMIT_MSG" == *"Auto-increment version"* ]]; then
-      echo "Last commit was a version bump, skipping auto-increment"
+
+    # If last commit message matches the auto-increment pattern, extract the version and ensure the tag exists on this commit
+    if [[ "$LAST_COMMIT_MSG" =~ ^Auto-increment\ version\ to\ v([0-9]+\.[0-9]+\.[0-9]+)\ \[skip\ ci\]$ ]]; then
+      NEW_VERSION="${BASH_REMATCH[1]}"
+      echo "Detected auto-increment commit with version: $NEW_VERSION"
+
+      # If the exact tag already points at HEAD, nothing to do
+      if git tag --points-at HEAD | grep -qx "v$NEW_VERSION"; then
+      echo "Tag v$NEW_VERSION already exists on this commit."
+      exit 0
+      fi
+
+      # If the tag name already exists elsewhere, do not retag
+      if git rev-parse -q --verify "refs/tags/v$NEW_VERSION" >/dev/null; then
+      echo "Tag v$NEW_VERSION exists but not on this commit. Not modifying existing tag."
+      exit 0
+      fi
+
+      # Create and push the tag for this commit
+      git tag "v$NEW_VERSION"
+      git push origin "refs/tags/v$NEW_VERSION"
       exit 0
     fi
 
-    # Configure git user identity BEFORE running any git commands
+    # Configure git user identity BEFORE running any git commands that commit
     git config --global user.email "pipeline@azure-devops.com"
     git config --global user.name "Azure DevOps Pipeline"
-    
+
     # Run the bump script and capture only the last line (the version number)
-    npm run bump:patch --silent > /tmp/bump_output.txt 2>&1
+    npm run bump:patch --silent > /tmp/bump_output.txt 2>&1 || true
     NEW_VERSION=$(tail -n 1 /tmp/bump_output.txt | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+    if [[ -z "$NEW_VERSION" ]]; then
+      echo "Could not determine new version from bump output:"
+      tail -n 50 /tmp/bump_output.txt || true
+      exit 1
+    fi
     echo "New version: $NEW_VERSION"
-    
+
     # Commit and push the version changes back to repo
-    git add .
-    git commit -m "Auto-increment version to v$NEW_VERSION [skip ci]" || echo "No changes to commit"
-    
-    # Create a git tag for the new version (after the commit)
-    git tag "v$NEW_VERSION"
-    
-    git push origin HEAD:$(Build.SourceBranchName) --tags
+    git add -A
+    if git commit -m "Auto-increment version to v$NEW_VERSION [skip ci]"; then
+      # Create a git tag for the new version (after the commit)
+      git tag "v$NEW_VERSION"
+      # Push commit and tag
+      git push origin HEAD:$(Build.SourceBranchName)
+      git push origin "refs/tags/v$NEW_VERSION"
+    else
+      echo "No changes to commit"
+    fi
   displayName: 'Auto-increment version and commit'
   
 
