@@ -171,7 +171,7 @@ export class Main {
         );
 
         // Clear existing comments from the pull request (after capturing previous threads)
-        if (overwriteComments) {
+        if (!enableFollowUpReview) {
             await this._pullRequest.DeleteComments();
         }
 
