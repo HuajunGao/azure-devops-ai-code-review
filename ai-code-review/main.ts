@@ -421,7 +421,12 @@ export class Main {
                                     // }
 
                                     console.info(`Adding comment for ${lineComment.fileName} from line ${validStartLine} to ${validEndLine}`);
-                                    await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine);
+                                    const addRes = await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine);
+                                    // If this is the FIRST iteration, optionally add a short AI acknowledgement reply to the new thread
+                                    if (mode === 'first' && addRes.ok && addRes.threadId && addRes.commentId) {
+                                        const ack = 'AI review: acknowledged';
+                                        await this._pullRequest.ReplyToThread(addRes.threadId, ack, addRes.commentId);
+                                    }
                                 } else {
                                     console.warn(`Skipping comment for ${lineComment.fileName} - invalid line numbers: startLine ${lineComment.startLine}, endLine ${lineComment.endLine}`);
                                 }

@@ -189,7 +189,7 @@ export class PullRequest {
         return latestIteration.id;
     }
 
-    public async AddComment(fileName: string, comment: string, startLine: number, endLine: number): Promise<boolean> {
+    public async AddComment(fileName: string, comment: string, startLine: number, endLine: number): Promise<{ ok: boolean; threadId?: number; commentId?: number; }> {
         try {
             const now = new Date().toISOString();
             
@@ -197,7 +197,7 @@ export class PullRequest {
             const prDetails = await this.getPullRequestDetails();
             if (!prDetails) {
                 console.error('Failed to get PR details, cannot add comment');
-                return false;
+                return { ok: false };
             }
 
             const currentIteration = prDetails.iteration?.id ?? 1;
@@ -276,11 +276,87 @@ export class PullRequest {
                     tl.setResult(tl.TaskResult.Failed, "The Build Service must have 'Contribute to pull requests' access to the repository. See https://stackoverflow.com/a/57985733 for more information");
                 }
                 tl.warning(`${response.status} ${response.statusText}: ${responseText}`);
+                return { ok: false };
             }
 
-            return response.ok; // Return the success status
+            // Try to fetch created thread and comment ids
+            try {
+                const createdThread = await response.json();
+                const threadId: number | undefined = createdThread?.id;
+                const firstComment = Array.isArray(createdThread?.comments) && createdThread.comments.length > 0
+                    ? createdThread.comments[0]
+                    : undefined;
+                const commentId: number | undefined = firstComment?.id;
+                return { ok: true, threadId, commentId };
+            } catch (e) {
+                console.warn('Could not parse created thread response for IDs:', e);
+                return { ok: true };
+            }
         } catch (error) {
             console.error('Error in AddComment:', error);
+            return { ok: false };
+        }
+    }
+
+    /**
+     * Reply to an existing PR thread with a new comment.
+     */
+    public async ReplyToThread(threadId: number, content: string, parentCommentId?: number): Promise<boolean> {
+        try {
+            const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${threadId}/comments?api-version=${apiVersion}`;
+            const body: any = {
+                commentType: 1,
+                content: content
+            };
+            if (parentCommentId) {
+                body.parentCommentId = parentCommentId;
+            }
+
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
+                    'Content-Type': 'application/json; charset=utf-8'
+                },
+                body: JSON.stringify(body),
+                agent: this._httpsAgent
+            });
+
+            if (!response.ok) {
+                const responseText = await response.text();
+                tl.warning(`Failed to reply to thread ${threadId}: ${response.status} ${response.statusText}: ${responseText}`);
+            }
+            return response.ok;
+        } catch (error) {
+            console.error('Error in ReplyToThread:', error);
+            return false;
+        }
+    }
+
+    /**
+     * Resolve/close a thread by setting its status (2 = fixed/closed).
+     */
+    public async ResolveThread(threadId: number, status: number = 2): Promise<boolean> {
+        try {
+            const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${threadId}?api-version=${apiVersion}`;
+            const body: any = { status };
+            const response = await fetch(endpoint, {
+                method: 'PATCH',
+                headers: {
+                    'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
+                    'Content-Type': 'application/json; charset=utf-8'
+                },
+                body: JSON.stringify(body),
+                agent: this._httpsAgent
+            });
+
+            if (!response.ok) {
+                const responseText = await response.text();
+                tl.warning(`Failed to resolve thread ${threadId}: ${response.status} ${response.statusText}: ${responseText}`);
+            }
+            return response.ok;
+        } catch (error) {
+            console.error('Error in ResolveThread:', error);
             return false;
         }
     }
