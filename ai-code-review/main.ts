@@ -117,12 +117,21 @@ export class Main {
 
                 const iterChanges = await this._pullRequest.getIterationChanges(previousIterationId!, latestIterationId!);
                 const changeEntries = iterChanges?.changeEntries || iterChanges?.value || [];
+                console.info(`Iteration changeEntries received: ${Array.isArray(changeEntries) ? changeEntries.length : 0}`);
+                if (Array.isArray(changeEntries) && changeEntries.length > 0) {
+                    const sample = changeEntries.slice(0, Math.min(5, changeEntries.length)).map((e: any) => ({
+                        changeTrackingId: e?.changeTrackingId,
+                        changeId: e?.changeId,
+                        changeType: e?.changeType,
+                        path: e?.item?.path,
+                    }));
+                    console.info(`Sample changes: ${JSON.stringify(sample)}`);
+                }
                 changedPaths = new Set<string>();
                 for (const entry of changeEntries) {
                     const path: string | undefined = entry?.item?.path;
-                    const type: string | undefined = entry?.item?.gitObjectType;
                     const changeType: string | undefined = entry?.changeType;
-                    if (!path || type !== 'blob' || changeType === 'delete') continue;
+                    if (!path || changeType === 'delete') continue;
                     const normalized = path.startsWith('/') ? path.substring(1) : path;
                     changedPaths.add(normalized);
                 }

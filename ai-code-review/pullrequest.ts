@@ -1,9 +1,9 @@
 import * as tl from "azure-pipelines-task-lib/task";
 import { Agent } from "https";
 import fetch from 'node-fetch';
-import { getBuildServiceName } from './utils/devops';
+import { getBuildServiceName, ADO_API_VERSION } from './utils/devops';
 
-const apiVersion = '5.0-preview.1';
+const apiVersion = ADO_API_VERSION;
 
 export class PullRequest {
     private readonly _httpsAgent: Agent;
@@ -44,7 +44,7 @@ export class PullRequest {
 
     // Method to add a comment to a pull request
     private async getPullRequestDetails(): Promise<any> {
-        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}?api-version=${apiVersion}`;
+    const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}?api-version=${apiVersion}`;
         const response = await fetch(endpoint, {
             headers: {
                 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
@@ -66,7 +66,7 @@ export class PullRequest {
             return this._cachedIterations;
         }
 
-        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations?api-version=${apiVersion}&includeCommits=true`;
+    const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations?api-version=${apiVersion}&includeCommits=true`;
         
         const response = await fetch(endpoint, {
             headers: {
@@ -97,7 +97,7 @@ export class PullRequest {
     // Get the changes between two iterations (base vs target)
 
     public async getIterationChanges(baseIterationId: number, targetIterationId: number): Promise<any> {
-        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations/${baseIterationId}/changes?compareTo=${targetIterationId}&api-version=6.0`;
+        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations/${baseIterationId}/changes?$compareTo=${targetIterationId}&api-version=${apiVersion}`;
         
         const response = await fetch(endpoint, {
             headers: {
@@ -119,10 +119,10 @@ export class PullRequest {
     private async fetchIterationChanges(iterations: any): Promise<void> {
         if (!iterations.value) return;
 
-        for (const iteration of iterations.value) {
+    for (const iteration of iterations.value) {
             try {
                 // Use the correct endpoint format for iteration changes
-                const changesEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations/${iteration.id}/changes?api-version=6.0`;
+        const changesEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations/${iteration.id}/changes?api-version=${apiVersion}`;
                 
                 const response = await fetch(changesEndpoint, {
                     headers: {

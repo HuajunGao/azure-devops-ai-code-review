@@ -1,5 +1,8 @@
 import * as tl from "azure-pipelines-task-lib/task";
 
+// Centralized Azure DevOps REST API version used across the project.
+export const ADO_API_VERSION = '7.1-preview.1';
+
 /**
  * Returns the Azure DevOps collection (organization) name derived from the collection URI.
  */
