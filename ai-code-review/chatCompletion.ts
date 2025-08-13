@@ -53,17 +53,16 @@ export class ChatCompletion {
         This format provides exact line numbers for precise commenting and analysis.`;
 
         // Create shared review criteria that both functions will use
-        this.baseReviewCriteria = `Focus on the following areas:
-        ${checkForBugs ? '- If there are any bugs, highlight them' : ''}
-        ${checkForPerformance ? '- If there are major performance problems, highlight them' : ''}
-        ${checkForBestPractices ? '- Provide details on missed use of best-practices' : ''}
-        ${additionalPrompts.length > 0 ? additionalPrompts.map(str => `- ${str}`).join('\n') : ''}
+    this.baseReviewCriteria = `Focus on the following areas:
+    ${checkForBugs ? '- If there are any bugs, highlight them' : ''}
+    ${checkForPerformance ? '- If there are major performance problems, highlight them' : ''}
+    ${checkForBestPractices ? '- Provide details on missed use of best-practices' : ''}
+    ${additionalPrompts.length > 0 ? additionalPrompts.map(str => `- ${str}`).join('\n') : ''}
         
-        Guidelines:
-        - Do not highlight minor issues and nitpicks
-        - Only provide instructions for improvements
-        - If you have no specific instructions for a certain topic, then do not mention the topic at all
-        - If you have no instructions for code then respond with NO_COMMENT only, otherwise provide your instructions`;
+    Guidelines:
+    - Do not highlight minor issues and nitpicks
+    - Only provide instructions for improvements
+    - If you have no specific instructions for a certain topic, then do not mention the topic at all`;
 
         // Summary system prompt with shared diff format description
         this.summarySystemPrompt = `You are a code reviewer. Generate a concise summary of code changes in markdown format.
@@ -72,7 +71,7 @@ export class ChatCompletion {
         
         ${this.diffFormatDescription}
         
-        The response should be in markdown format:
+    The response should be in markdown format (never return the literal text NO_COMMENT):
         - Use bullet points if you have multiple comments. Utilize emojis to make your comments more engaging
         - Use the code block syntax for larger code snippets but do not wrap the whole response in a code block
         - Use inline code syntax for smaller inline code snippets
@@ -81,7 +80,9 @@ export class ChatCompletion {
         - Main purpose of the changes
         - Key modifications made
         - Potential impact
-        - Overall assessment based on the review criteria above`;
+    - Overall assessment based on the review criteria above
+        
+    If there are no issues or risks to call out, still provide a brief neutral summary of what changed (e.g., "No significant issues introduced; minor updates only").`;
 
         // Line-by-line review system prompt with JSON response format and shared diff description
         this.lineReviewSystemPrompt = `You are a code reviewer. Analyze the provided code diff and generate specific line-by-line comments for CRITICAL ISSUES ONLY.
@@ -216,7 +217,8 @@ export class ChatCompletion {
 
         ${this.diffFormatDescription}
 
-        Response should be concise markdown with headings and bullet points. Keep it focused on deltas.`;
+        Response should be concise markdown with headings and bullet points. Keep it focused on deltas.
+        Important: Never return the literal text NO_COMMENT. If there are no new concerns, write a short note like "No new concerns; changes look good" and briefly summarize the delta.`;
 
         const userContent = `PREVIOUS AI SUMMARY (if any):\n${previousSummary ?? '(none)'}\n\nINCREMENTAL NUMBERED DIFF (${label}):\n${incrementalDiff}`;
 
