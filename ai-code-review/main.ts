@@ -353,12 +353,46 @@ export class Main {
                             const followUp = await this._chatCompletion.PerformFollowUpReview(priorFeedback, numberedDiffText, fileToReview);
                             promptTokensTotal += followUp.promptTokens;
                             completionTokensTotal += followUp.completionTokens;
+                            // Helper to get latest thread and last comment id
+                            const latestThread = prevThreads.reduce((a: any, b: any) => (a.id > b.id ? a : b));
+                            const latestParentId = Array.isArray(latestThread?.comments) && latestThread.comments.length > 0
+                                ? latestThread.comments[latestThread.comments.length - 1].id
+                                : undefined;
+
+                            // Post acknowledgement as a reply to the latest prior AI thread
                             if (followUp.acknowledgement && followUp.acknowledgement.trim().length > 0) {
-                                await this._pullRequest.AddComment(fileToReview, followUp.acknowledgement, 1, 1);
+                                console.info(`FOLLOW-UP: Replying acknowledgement to thread ${latestThread.id}`);
+                                await this._pullRequest.ReplyToThread(latestThread.id, followUp.acknowledgement, latestParentId);
+                                // Optional: resolve latest thread if no remaining comments
+                                if (!followUp.comments || followUp.comments.length === 0) {
+                                    console.info(`FOLLOW-UP: Resolving thread ${latestThread.id} (no remaining issues).`);
+                                    await this._pullRequest.ResolveThread(latestThread.id, 2);
+                                }
                             }
+
+                            // Function to find the best matching prior thread for a line range
+                            const findBestThreadForRange = (start: number, end: number): { threadId: number, parentId?: number } => {
+                                for (const t of prevThreads) {
+                                    const startLine = t?.threadContext?.rightFileStart?.line ?? t?.threadContext?.leftFileStart?.line;
+                                    const endLine = t?.threadContext?.rightFileEnd?.line ?? t?.threadContext?.leftFileEnd?.line;
+                                    if (typeof startLine === 'number' && typeof endLine === 'number') {
+                                        const overlaps = !(end < startLine || start > endLine);
+                                        if (overlaps) {
+                                            const pId = Array.isArray(t?.comments) && t.comments.length > 0
+                                                ? t.comments[t.comments.length - 1].id
+                                                : undefined;
+                                            return { threadId: t.id, parentId: pId };
+                                        }
+                                    }
+                                }
+                                return { threadId: latestThread.id, parentId: latestParentId };
+                            };
+
                             if (followUp.comments && followUp.comments.length > 0) {
                                 for (const fc of followUp.comments) {
-                                    await this._pullRequest.AddComment(fc.fileName, fc.comment, fc.startLine, fc.endLine);
+                                    const target = findBestThreadForRange(fc.startLine, fc.endLine);
+                                    console.info(`FOLLOW-UP: Replying to thread ${target.threadId} for lines ${fc.startLine}-${fc.endLine}`);
+                                    await this._pullRequest.ReplyToThread(target.threadId, fc.comment, target.parentId);
                                 }
                             }
                             // Skip normal line-by-line to save tokens in follow-up mode for files with prior feedback
@@ -398,12 +432,7 @@ export class Main {
                                     let validEndLine = lineComment.endLine;
 
                                     console.info(`Adding comment for ${lineComment.fileName} from line ${validStartLine} to ${validEndLine}`);
-                                    const addRes = await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine);
-                                    // If this is the FIRST iteration, optionally add a short AI acknowledgement reply to the new thread
-                                    if (mode === 'first' && addRes.ok && addRes.threadId && addRes.commentId) {
-                                        const ack = 'AI review: acknowledged';
-                                        await this._pullRequest.ReplyToThread(addRes.threadId, ack, addRes.commentId);
-                                    }
+                                    await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine);
                                 } else {
                                     console.warn(`Skipping comment for ${lineComment.fileName} - invalid line numbers: startLine ${lineComment.startLine}, endLine ${lineComment.endLine}`);
                                 }
