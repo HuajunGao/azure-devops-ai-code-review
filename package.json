@@ -26,7 +26,7 @@
     "azure-devops-extension-sdk": "^4.0.2",
     "azure-pipelines-task-lib": "^5.2.0",
     "gpt-tokenizer": "^2.9.0",
-    "openai": "^4.95.1",
+    "openai": "^4.103.0",
     "vss-web-extension-sdk": "^5.141.0"
   },
   "devDependencies": {
