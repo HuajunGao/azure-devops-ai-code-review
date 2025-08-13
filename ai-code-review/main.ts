@@ -342,59 +342,57 @@ export class Main {
                         const prevThreads = previousAiThreadsByFile.get(fileToReview) || [];
                         if (prevThreads.length > 0) {
                             console.info(`FOLLOW-UP: Running follow-up review for ${fileToReview} (prior AI threads: ${prevThreads.length})`);
-                            const priorFeedback: string[] = [];
-                            for (const thread of prevThreads) {
-                                if (Array.isArray(thread.comments)) {
-                                    for (const c of thread.comments) {
-                                        if (c?.content) priorFeedback.push(String(c.content));
-                                    }
-                                }
-                            }
-                            const followUp = await this._chatCompletion.PerformFollowUpReview(priorFeedback, numberedDiffText, fileToReview);
+                            // Build structured thread input for the model
+                            const priorThreadsStructured = prevThreads.map((t: any) => {
+                                const startLine = t?.threadContext?.rightFileStart?.line ?? t?.threadContext?.leftFileStart?.line;
+                                const endLine = t?.threadContext?.rightFileEnd?.line ?? t?.threadContext?.leftFileEnd?.line;
+                                const comments = Array.isArray(t?.comments) ? t.comments.filter((c: any) => !!c?.content).map((c: any) => String(c.content)) : [];
+                                return {
+                                    threadId: t.id,
+                                    startLine: typeof startLine === 'number' ? startLine : undefined,
+                                    endLine: typeof endLine === 'number' ? endLine : undefined,
+                                    comments
+                                };
+                            });
+
+                            const followUp = await this._chatCompletion.PerformFollowUpReview(priorThreadsStructured, numberedDiffText, fileToReview);
                             promptTokensTotal += followUp.promptTokens;
                             completionTokensTotal += followUp.completionTokens;
-                            // Helper to get latest thread and last comment id
-                            const latestThread = prevThreads.reduce((a: any, b: any) => (a.id > b.id ? a : b));
-                            const latestParentId = Array.isArray(latestThread?.comments) && latestThread.comments.length > 0
-                                ? latestThread.comments[latestThread.comments.length - 1].id
-                                : undefined;
 
-                            // Post acknowledgement as a reply to the latest prior AI thread
-                            if (followUp.acknowledgement && followUp.acknowledgement.trim().length > 0) {
-                                console.info(`FOLLOW-UP: Replying acknowledgement to thread ${latestThread.id}`);
-                                await this._pullRequest.ReplyToThread(latestThread.id, followUp.acknowledgement, latestParentId);
-                                // Optional: resolve latest thread if no remaining comments
-                                if (!followUp.comments || followUp.comments.length === 0) {
-                                    console.info(`FOLLOW-UP: Resolving thread ${latestThread.id} (no remaining issues).`);
-                                    await this._pullRequest.ResolveThread(latestThread.id, 2);
+                            // For acknowledged/resolved threads, post acknowledgement and resolve
+                            for (const ack of followUp.acknowledgements) {
+                                const thread = prevThreads.find((t: any) => t.id === ack.threadId);
+                                if (!thread) continue;
+                                const parentId = Array.isArray(thread?.comments) && thread.comments.length > 0
+                                    ? thread.comments[thread.comments.length - 1].id
+                                    : undefined;
+                                console.info(`FOLLOW-UP: Acknowledging and resolving thread ${ack.threadId}`);
+                                if (ack.message && ack.message.trim().length > 0) {
+                                    await this._pullRequest.ReplyToThread(ack.threadId, ack.message, parentId);
                                 }
+                                await this._pullRequest.ResolveThread(ack.threadId, 2);
                             }
 
-                            // Function to find the best matching prior thread for a line range
-                            const findBestThreadForRange = (start: number, end: number): { threadId: number, parentId?: number } => {
-                                for (const t of prevThreads) {
-                                    const startLine = t?.threadContext?.rightFileStart?.line ?? t?.threadContext?.leftFileStart?.line;
-                                    const endLine = t?.threadContext?.rightFileEnd?.line ?? t?.threadContext?.leftFileEnd?.line;
-                                    if (typeof startLine === 'number' && typeof endLine === 'number') {
-                                        const overlaps = !(end < startLine || start > endLine);
-                                        if (overlaps) {
-                                            const pId = Array.isArray(t?.comments) && t.comments.length > 0
-                                                ? t.comments[t.comments.length - 1].id
-                                                : undefined;
-                                            return { threadId: t.id, parentId: pId };
-                                        }
+                            // Resolve any additional threads flagged as resolved (without acknowledgement text)
+                            const ackedThreadIds = new Set(followUp.acknowledgements.map(a => a.threadId));
+                            for (const resolvedId of followUp.resolvedThreadIds) {
+                                if (ackedThreadIds.has(resolvedId)) continue;
+                                console.info(`FOLLOW-UP: Resolving thread ${resolvedId} (no acknowledgement message).`);
+                                await this._pullRequest.ResolveThread(resolvedId, 2);
+                            }
+
+                            // Do NOT reply to unresolved threads; leave them as-is
+
+                            // Add any new comments as fresh PR comments (not replies to old threads)
+                            if (followUp.newComments && followUp.newComments.length > 0) {
+                                for (const nc of followUp.newComments) {
+                                    if (nc.startLine > 0 && nc.endLine > 0 && nc.comment && nc.comment.indexOf('NO_COMMENT') < 0) {
+                                        console.info(`FOLLOW-UP: Adding new comment for ${fileToReview} lines ${nc.startLine}-${nc.endLine}`);
+                                        await this._pullRequest.AddComment(fileToReview, nc.comment, nc.startLine, nc.endLine);
                                     }
                                 }
-                                return { threadId: latestThread.id, parentId: latestParentId };
-                            };
-
-                            if (followUp.comments && followUp.comments.length > 0) {
-                                for (const fc of followUp.comments) {
-                                    const target = findBestThreadForRange(fc.startLine, fc.endLine);
-                                    console.info(`FOLLOW-UP: Replying to thread ${target.threadId} for lines ${fc.startLine}-${fc.endLine}`);
-                                    await this._pullRequest.ReplyToThread(target.threadId, fc.comment, target.parentId);
-                                }
                             }
+
                             // Skip normal line-by-line to save tokens in follow-up mode for files with prior feedback
                             continue;
                         } else {

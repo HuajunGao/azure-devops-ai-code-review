@@ -545,20 +545,28 @@ export class ChatCompletion {
     }
 
     /**
-     * Performs a follow-up review by comparing previous AI feedback with the latest diff for a file.
-     * Returns an acknowledgement (if issues appear resolved) and/or new comments if concerns remain.
+     * Performs a follow-up review by comparing previous AI feedback threads with the latest diff for a file.
+     * Returns acknowledgements and which threads are resolved/unresolved, plus any new comments to add.
      */
     public async PerformFollowUpReview(
-        previousComments: string[],
+        previousThreads: { threadId: number; startLine?: number; endLine?: number; comments: string[] }[],
         numberedDiffText: string,
         fileName: string
-    ): Promise<{ acknowledgement: string; comments: { fileName: string, startLine: number, endLine: number, comment: string }[]; promptTokens: number; completionTokens: number }> {
+    ): Promise<{
+        acknowledgements: { threadId: number; message: string }[];
+        resolvedThreadIds: number[];
+        unresolvedThreadIds: number[];
+        newComments: { fileName: string; startLine: number; endLine: number; comment: string; threadId?: number }[];
+        promptTokens: number;
+        completionTokens: number;
+    }> {
         // Quick token guard
         const followUpSystemPrompt = `You are a code reviewer performing a FOLLOW-UP review.
         Goal:
-        - Check the new diff against the PRIOR FEEDBACK listed below.
-        - If the issues seem ADDRESSED, write a short, positive one-line acknowledgement (max 1 sentence).
-        - If some issues remain, provide SPECIFIC line comments (JSON) for remaining problems only.
+        - Evaluate the latest diff against each prior AI review thread (with threadId and line range).
+        - Decide per thread whether the issue appears resolved or still remains.
+        - For threads that appear resolved: produce a short, positive acknowledgement message and mark them as resolved (do not produce replies for unresolved threads).
+        - If there are NEW problems not covered by existing threads, return them as newComments with precise line ranges.
 
         ${this.baseReviewCriteria}
 
@@ -566,22 +574,25 @@ export class ChatCompletion {
 
         RESPONSE FORMAT (JSON):
         {
-        "acknowledgement": "string (empty if none)",
-        "comments": [
-            { "startLine": 10, "endLine": 10, "comment": "Remaining issue details" }
-        ]
+          "acknowledgements": [ { "threadId": 123, "message": "One-line acknowledgement" } ],
+          "resolvedThreadIds": [123],
+          "unresolvedThreadIds": [124, 125],
+          "newComments": [
+            { "startLine": 10, "endLine": 12, "comment": "New issue details", "fileName": "${fileName}" }
+          ]
         }
 
         Rules:
-        - If everything looks good, prefer acknowledgement and set comments to [].
-        - If you find remaining issues, set acknowledgement to empty string and provide comments only for the remaining issues.
-        - Keep comments focused and non-duplicative with prior feedback that appears resolved.`;
+        - Only acknowledge threads that appear fixed. Do not generate replies for unresolved threads.
+        - Do not duplicate prior comments. Only include newComments for genuinely new issues.
+        - Keep acknowledgement messages concise (max 1 sentence).`;
 
-        const userContent = `PRIOR FEEDBACK (from previous review):\n${previousComments.map((c, i) => `(${i + 1}) ${c}`).join('\n')}\n\nLATEST NUMBERED DIFF for ${fileName}:\n${numberedDiffText}`;
+        const priorThreadsJson = JSON.stringify(previousThreads, null, 2);
+        const userContent = `PRIOR AI THREADS (JSON):\n${priorThreadsJson}\n\nLATEST NUMBERED DIFF for ${fileName}:\n${numberedDiffText}`;
 
         if (this.doesMessageExceedTokenLimit(userContent + followUpSystemPrompt, this._maxTokens)) {
             tl.warning(`Unable to perform follow-up review for ${fileName} as it exceeds token limits.`);
-            return { acknowledgement: '', comments: [], promptTokens: 0, completionTokens: 0 };
+            return { acknowledgements: [], resolvedThreadIds: [], unresolvedThreadIds: [], newComments: [], promptTokens: 0, completionTokens: 0 };
         }
 
         const response = await this._openAi.chat.completions.create({
@@ -595,30 +606,40 @@ export class ChatCompletion {
         });
 
         const tokenUsage = response.usage;
-        let acknowledgement = '';
-        let comments: { fileName: string, startLine: number, endLine: number, comment: string }[] = [];
         const content = response.choices[0].message.content ?? '';
+
+        let acknowledgements: { threadId: number; message: string }[] = [];
+        let resolvedThreadIds: number[] = [];
+        let unresolvedThreadIds: number[] = [];
+        let newComments: { fileName: string; startLine: number; endLine: number; comment: string; threadId?: number }[] = [];
 
         try {
             const parsed = JSON.parse(content);
-            if (typeof parsed.acknowledgement === 'string') {
-                acknowledgement = parsed.acknowledgement.trim();
+            if (Array.isArray(parsed.acknowledgements)) {
+                acknowledgements = parsed.acknowledgements
+                    .filter((a: any) => typeof a?.threadId === 'number' && typeof a?.message === 'string')
+                    .map((a: any) => ({ threadId: a.threadId, message: a.message }));
             }
-            if (Array.isArray(parsed.comments)) {
-                comments = parsed.comments.map((item: any) => ({
-                    fileName,
-                    startLine: parseInt(item.startLine || item.lineNumber),
-                    endLine: parseInt(item.endLine || item.lineNumber),
-                    comment: item.comment
-                }));
+            if (Array.isArray(parsed.resolvedThreadIds)) {
+                resolvedThreadIds = parsed.resolvedThreadIds.filter((id: any) => typeof id === 'number');
+            }
+            if (Array.isArray(parsed.unresolvedThreadIds)) {
+                unresolvedThreadIds = parsed.unresolvedThreadIds.filter((id: any) => typeof id === 'number');
+            }
+            if (Array.isArray(parsed.newComments)) {
+                newComments = parsed.newComments
+                    .filter((c: any) => typeof c?.startLine === 'number' && typeof c?.endLine === 'number' && typeof c?.comment === 'string')
+                    .map((c: any) => ({ fileName: c.fileName || fileName, startLine: c.startLine, endLine: c.endLine, comment: c.comment, threadId: typeof c.threadId === 'number' ? c.threadId : undefined }));
             }
         } catch (e) {
-            console.warn(`Follow-up review JSON parsing failed for ${fileName}: ${e}`);
+            tl.warning(`Failed to parse follow-up JSON for ${fileName}. Raw content: ${content}. Error: ${e}`);
         }
 
         return {
-            acknowledgement,
-            comments: this.consolidateLineComments(comments),
+            acknowledgements,
+            resolvedThreadIds,
+            unresolvedThreadIds,
+            newComments,
             promptTokens: tokenUsage?.prompt_tokens ?? 0,
             completionTokens: tokenUsage?.completion_tokens ?? 0
         };
