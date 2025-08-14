@@ -308,8 +308,8 @@ export class Main {
             for (let index = 0; index < filesToReview.length; index++) {
                 const fileToReview = filesToReview[index];
 
-                // For multiple files, check priority. For single file, always review
-                if (filesToReview.length > 1) {
+                // For multiple files, if it is the first review, check priority. For single file, always review
+                if (mode === 'first' && filesToReview.length > 1) {
                     const filePriority = priorityMap.get(fileToReview) || 'UNKNOWN';
                     if (filePriority === 'UNKNOWN' || !shouldReviewFile(filePriority, lowestPriorityToReview)) {
                         console.info(`Skipping ${fileToReview} - priority ${filePriority} is below threshold ${lowestPriorityToReview}`);
