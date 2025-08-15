@@ -80,19 +80,36 @@ steps:
     fi
   displayName: 'Auto-increment version and commit'
   
+  
+  # Cache npm tarballs and metadata keyed by the package-lock.json so cache is invalidated on changes
+- task: Cache@2
+    inputs:
+      key: 'npm | "$(Agent.OS)" | $(Build.SourcesDirectory)/ai-code-review/package-lock.json'
+      path: '$(Pipeline.Workspace)/.npm'
+    displayName: 'Cache npm'
 
-- script: |
-    # Clean npm cache and ensure a reproducible install to avoid corrupted tarballs
-    rm -rf $(Build.SourcesDirectory)/ai-code-review/node_modules || true
-    # Use a pipeline-local npm cache to reduce interference with agent-level cache
-    npm config set cache "$(Pipeline.Workspace)/.npm" --global || true
-    npm cache clean --force || true
-    cd "$(Build.SourcesDirectory)/ai-code-review"
-    # Use npm ci for a reproducible install from the lockfile; retry once on failure
-    npm ci || (echo "npm ci failed; retrying after cache clean" && npm cache clean --force && npm ci)
-    npm run build
-  displayName: 'Build'
-  workingDirectory: '$(Build.SourcesDirectory)/ai-code-review'
+  - script: |
+      # Clean npm cache and ensure a reproducible install to avoid corrupted tarballs
+      rm -rf $(Build.SourcesDirectory)/ai-code-review/node_modules || true
+      # Use a pipeline-local npm cache to reduce interference with agent-level cache
+      npm config set cache "$(Pipeline.Workspace)/.npm" --global || true
+      npm cache clean --force || true
+      cd "$(Build.SourcesDirectory)/ai-code-review"
+      # Use npm ci for a reproducible install from the lockfile; retry up to 3 times with backoff on failure
+      retries=3
+      count=0
+      until [ $count -ge $retries ]
+      do
+        npm ci && break
+        count=$((count+1))
+        echo "npm ci failed (attempt $count). Retrying after cache clean..."
+        npm cache clean --force || true
+        sleep $((count * 5))
+      done
+      if [ $count -eq $retries ]; then echo "npm ci failed after $retries attempts"; exit 1; fi
+      npm run build
+    displayName: 'Build'
+    workingDirectory: '$(Build.SourcesDirectory)/ai-code-review'
 
 - script: |
     npx tfx-cli extension create
