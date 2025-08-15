@@ -27,7 +27,7 @@ export class PullRequest {
 
     private resolveRepositoryName(): string {
         const sourceUri = tl.getVariable('System.PullRequest.SourceRepositoryUri');
-        
+
         if (sourceUri) {
             // Extract the repository name from the _git/ part
             const repoNameMatch = sourceUri.match(/_git\/([^/?]+)/);
@@ -36,7 +36,7 @@ export class PullRequest {
                 return repoName;
             }
         }
-        
+
         // Fallback to Build.Repository.Name
         const fallback = tl.getVariable('Build.Repository.Name');
         return fallback!;
@@ -44,7 +44,7 @@ export class PullRequest {
 
     // Method to add a comment to a pull request
     private async getPullRequestDetails(): Promise<any> {
-    const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}?api-version=${apiVersion}`;
+        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}?api-version=${apiVersion}`;
         const response = await fetch(endpoint, {
             headers: {
                 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
@@ -66,8 +66,8 @@ export class PullRequest {
             return this._cachedIterations;
         }
 
-    const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations?api-version=${apiVersion}&includeCommits=true`;
-        
+        const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations?api-version=${apiVersion}&includeCommits=true`;
+
         const response = await fetch(endpoint, {
             headers: {
                 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
@@ -80,17 +80,16 @@ export class PullRequest {
             console.error(`Failed to get PR iterations: ${response.status} ${response.statusText}`);
             return null;
         }
-
         const iterations = await response.json();
-        
+
         // Cache the iterations data
         this._cachedIterations = iterations;
-        
+
         // Always fetch changes separately since iterations response doesn't include them
         if (iterations.value && iterations.value.length > 0) {
             await this.fetchIterationChanges(iterations);
         }
-        
+
         return iterations;
     }
 
@@ -98,7 +97,7 @@ export class PullRequest {
 
     public async getIterationChanges(baseIterationId: number, targetIterationId: number): Promise<any> {
         const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations/${baseIterationId}/changes?$compareTo=${targetIterationId}&api-version=${apiVersion}`;
-        
+
         const response = await fetch(endpoint, {
             headers: {
                 'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
@@ -119,11 +118,11 @@ export class PullRequest {
     private async fetchIterationChanges(iterations: any): Promise<void> {
         if (!iterations.value) return;
 
-    for (const iteration of iterations.value) {
+        for (const iteration of iterations.value) {
             try {
                 // Use the correct endpoint format for iteration changes
-        const changesEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations/${iteration.id}/changes?api-version=${apiVersion}`;
-                
+                const changesEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/iterations/${iteration.id}/changes?api-version=${apiVersion}`;
+
                 const response = await fetch(changesEndpoint, {
                     headers: {
                         'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
@@ -134,7 +133,7 @@ export class PullRequest {
 
                 if (response.ok) {
                     const changesData = await response.json();
-                    
+
                     // The response structure might be different - let's check for various possible structures
                     if (changesData.changeEntries) {
                         iteration.changes = changesData.changeEntries;
@@ -159,15 +158,15 @@ export class PullRequest {
         }
 
         // Get the latest iteration (highest id)
-        const latestIteration = iterations.value.reduce((latest: any, current: any) => 
+        const latestIteration = iterations.value.reduce((latest: any, current: any) =>
             current.id > latest.id ? current : latest
         );
-        
+
         // Look for the file in the iteration changes
-        if (latestIteration.changes) {            
+        if (latestIteration.changes) {
             for (const change of latestIteration.changes) {
                 const changePath = change.item?.path;
-                
+
                 if (changePath === filePath) {
                     return change.changeTrackingId;
                 }
@@ -192,7 +191,7 @@ export class PullRequest {
     public async AddComment(fileName: string, comment: string, startLine: number, endLine: number): Promise<{ ok: boolean; threadId?: number; commentId?: number; }> {
         try {
             const now = new Date().toISOString();
-            
+
             // Get PR details to get the correct iteration context
             const prDetails = await this.getPullRequestDetails();
             if (!prDetails) {
@@ -201,7 +200,7 @@ export class PullRequest {
             }
 
             const currentIteration = prDetails.iteration?.id ?? 1;
-            
+
             // Get iterations to find the correct changeTrackingId for the file
             let fileChangeTrackingId = 1; // Default fallback
             if (fileName.length > 0) {
@@ -246,7 +245,7 @@ export class PullRequest {
             if (fileName.length > 0) {
                 // Ensure file path starts with / like in the UI
                 const normalizedFilePath = fileName.startsWith('/') ? fileName : `/${fileName}`;
-                
+
                 const threadContext: any = {
                     filePath: normalizedFilePath,
                     rightFileStart: { line: startLine, offset: 1 },
@@ -271,7 +270,7 @@ export class PullRequest {
 
             if (!response.ok) {
                 const responseText = await response.text();
-                
+
                 if (response.status == 401) {
                     tl.setResult(tl.TaskResult.Failed, "The Build Service must have 'Contribute to pull requests' access to the repository. See https://stackoverflow.com/a/57985733 for more information");
                 }
@@ -398,11 +397,11 @@ export class PullRequest {
 
         // Filter comments to find those authored by the Build Service
         const buildServiceComments = comments.value.filter((comment: any) => comment.author.displayName === buildServiceName);
-        
+
         // Check if there are any non-Build Service comments (replies from other users)
         const hasOtherReplies = this.hasOtherUserReplies(comments.value, buildServiceName);
         const otherUserComments = comments.value.filter((comment: any) => comment.author.displayName !== buildServiceName);
-        
+
         if (buildServiceComments.length > 0) {
             if (hasOtherReplies) {
                 console.info(`Thread ${thread.id}: Found ${buildServiceComments.length} Build Service comments but skipping deletion due to ${otherUserComments.length} replies from other users`);
@@ -410,7 +409,7 @@ export class PullRequest {
                 console.info(`Thread ${thread.id}: Other reply authors: [${otherAuthors}]`);
             } else {
                 console.info(`Thread ${thread.id}: Found ${buildServiceComments.length} Build Service comments to delete (no other replies)`);
-                
+
                 for (let comment of buildServiceComments) {
                     const deleted = await this.DeleteComment(thread, comment);
                     if (deleted) {
@@ -443,7 +442,7 @@ export class PullRequest {
         // Iterate through each thread to retrieve and delete comments
         for (let thread of threads) {
             let comments = await this.GetComments(thread);
-            
+
             if (!comments?.value) {
                 continue;
             }
@@ -477,11 +476,11 @@ export class PullRequest {
 
         try {
             let threads = await threadsResponse.json(); // Parse the response as JSON
-            
+
             if (!threads.value) {
                 return [];
             }
-            
+
             // Return all threads - both line-by-line comments (with threadContext) and summary comments (without threadContext)
             // This allows deletion of both types of comments
             console.info(`Retrieved ${threads.value.length} total threads (including both line comments and summary comments)`);
