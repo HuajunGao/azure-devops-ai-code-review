@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "vitest",
+    "test": "vitest test/local.test.ts",
+    "test:all": "vitest",
     "build": "tsc --build tsconfig.json",
     "clean": "rimraf dist"
   },
@@ -25,6 +26,7 @@
     "@types/node": "20.16.10",
     "@types/q": "1.5.8",
     "rimraf": "^6.0.1",
-    "sync-request": "6.1.0"
+    "sync-request": "6.1.0",
+    "vitest": "^1.0.0"
   }
 }
