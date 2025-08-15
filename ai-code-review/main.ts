@@ -512,9 +512,3 @@ export class Main {
         tl.setResult(tl.TaskResult.Succeeded, "Pull Request reviewed.");
     }
 }
-
-// When this file is executed directly (node main.js) run the Main function.
-// When imported by tests, avoid auto-running so tests can control execution.
-if ((require as any).main === module) {
-    Main.Main();
-}
