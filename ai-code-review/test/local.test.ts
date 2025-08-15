@@ -62,7 +62,9 @@ describe('Local AI Code Review Test', () => {
     it('should run the AI code review locally with your environment', async () => {
         console.log('🚀 Starting local AI code review test...');
         
-        const { Main } = await import('../main');
+    // Vitest/Vite will resolve TypeScript sources; do NOT call require.resolve here (it can't resolve .ts).
+    console.log('🧭 Importing ../main (resolution handled by Vitest/Vite)');
+    const { Main } = await import('../main');
         
         let errorMessage = '';
         let success = false;
