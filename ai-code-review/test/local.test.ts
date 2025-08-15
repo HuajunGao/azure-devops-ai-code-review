@@ -41,13 +41,22 @@ if (!useRealOpenAI) {
     });
 }
 
-// Always mock node-fetch for Azure DevOps calls (safe for local testing)
-vi.mock('node-fetch', () => ({
-    default: vi.fn().mockResolvedValue({
-        ok: true,
-        json: vi.fn().mockResolvedValue({ id: 1, comments: [] })
-    })
-}));
+// Allow using the real Azure DevOps API when requested via USE_REAL_ADO_API=1
+const useRealAdo = process.env.USE_REAL_ADO_API === '1' && !!process.env.AZURE_DEVOPS_PAT;
+console.log('🔗 Azure DevOps Mode:', useRealAdo ? 'REAL API' : 'MOCKED');
+
+if (!useRealAdo) {
+    // Mock node-fetch for Azure DevOps calls (safe for local testing)
+    vi.mock('node-fetch', () => ({
+        default: vi.fn().mockResolvedValue({
+            ok: true,
+            json: vi.fn().mockResolvedValue({ id: 1, comments: [] })
+        })
+    }));
+} else {
+    // When using real ADO API, make sure the PAT and endpoints are set in the environment.
+    console.log('⚠️ Using real Azure DevOps API. Ensure AZURE_DEVOPS_PAT is set and you understand this test may create comments or modify PR state.');
+}
 
 describe('Local AI Code Review Test', () => {
     it('should run the AI code review locally with your environment', async () => {
