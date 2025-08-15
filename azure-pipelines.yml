@@ -79,13 +79,12 @@ steps:
       echo "No changes to commit"
     fi
   displayName: 'Auto-increment version and commit'
-  
-  
+
   # Cache npm tarballs and metadata keyed by the package-lock.json so cache is invalidated on changes
-- task: Cache@2
-    inputs:
-      key: 'npm | "$(Agent.OS)" | $(Build.SourcesDirectory)/ai-code-review/package-lock.json'
-      path: '$(Pipeline.Workspace)/.npm'
+  - task: Cache@2
+      inputs:
+        key: 'npm | "$(Agent.OS)" | $(Build.SourcesDirectory)/ai-code-review/package-lock.json'
+        path: '$(Pipeline.Workspace)/.npm'
     displayName: 'Cache npm'
 
   - script: |
