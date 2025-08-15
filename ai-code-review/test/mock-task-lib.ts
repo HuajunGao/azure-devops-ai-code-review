@@ -7,44 +7,44 @@ const originalModule = require('azure-pipelines-task-lib/task');
 const originalGetVariable = originalModule.getVariable;
 const originalGetInput = originalModule.getInput;
 
-console.log('🔧 Monkey-patching azure-pipelines-task-lib for local testing...');
+// console.log('🔧 Monkey-patching azure-pipelines-task-lib for local testing...');
 
 // Override getVariable to provide PAT from environment
-originalModule.getVariable = function(name: string) {
-    console.log(`📋 getVariable called: ${name}`);
-    
+originalModule.getVariable = function (name: string) {
+    // console.log(`📋 getVariable called: ${name}`);
+
     if (name === 'System.AccessToken') {
         const pat = process.env['AZURE_DEVOPS_PAT'];
-        console.log(`🔑 Returning PAT for System.AccessToken: ${pat ? '[SET]' : '[NOT SET]'}`);
+        // console.log(`🔑 Returning PAT for System.AccessToken: ${pat ? '[SET]' : '[NOT SET]'}`);
         return pat;
     }
-    
+
     if (name === 'Build.Reason') {
         return process.env['Build.Reason'] || process.env['BUILD_REASON'] || 'PullRequest';
     }
-    
+
     if (name === 'System.PullRequest.TargetBranchName') {
         return process.env['System.PullRequest.TargetBranchName'] || 'main';
     }
-    
+
     if (name === 'System.PullRequest.TargetBranch') {
         return process.env['System.PullRequest.TargetBranch'] || 'refs/heads/main';
     }
-    
+
     // Try environment variable first, then fall back to original
     const envValue = process.env[name];
     if (envValue) {
-        console.log(`🌍 Returning env value for ${name}: [SET]`);
+        // console.log(`🌍 Returning env value for ${name}: [SET]`);
         return envValue;
     }
-    
+
     return originalGetVariable.call(this, name);
 };
 
 // Override getInput to provide test values
-originalModule.getInput = function(name: string, required?: boolean) {
-    console.log(`📝 getInput called: ${name}`);
-    
+originalModule.getInput = function (name: string, required?: boolean) {
+    // console.log(`📝 getInput called: ${name}`);
+
     const mapping: Record<string, string> = {
         azureOpenAiDeploymentEndpointUrl: process.env['AZURE_OPENAI_ENDPOINT'] || 'https://example.com/deployments/dummy',
         azureOpenAiApiKey: process.env['AZURE_OPENAI_KEY'] || 'fake-key',
@@ -68,16 +68,16 @@ originalModule.getInput = function(name: string, required?: boolean) {
         reviewBestPractices: 'true',
         sourceRepoPath: ''
     };
-    
+
     const result = mapping[name] ?? '';
-    console.log(`📝 getInput(${name}) = ${result ? '[SET]' : '[EMPTY]'}`);
+    // console.log(`📝 getInput(${name}) = ${result ? '[SET]' : '[EMPTY]'}`);
     return result;
 };
 
 // Override getBoolInput to handle boolean inputs
-originalModule.getBoolInput = function(name: string, required?: boolean) {
-    console.log(`🔘 getBoolInput called: ${name}`);
-    
+originalModule.getBoolInput = function (name: string, required?: boolean) {
+    // console.log(`🔘 getBoolInput called: ${name}`);
+
     const mapping: Record<string, boolean> = {
         reviewBugs: true,
         reviewPerformance: true,
@@ -86,9 +86,9 @@ originalModule.getBoolInput = function(name: string, required?: boolean) {
         enableFollowUpReview: true,
         addCostToComments: false
     };
-    
+
     const result = mapping[name] ?? false;
-    console.log(`🔘 getBoolInput(${name}) = ${result}`);
+    // console.log(`🔘 getBoolInput(${name}) = ${result}`);
     return result;
 };
 
