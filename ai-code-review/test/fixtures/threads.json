@@ -9,7 +9,7 @@
           "id": 1001,
           "parentCommentId": 0,
           "author": {
-            "displayName": "Scalene AI Code Reviewer",
+            "displayName": "DataScienceSolutions Build Service (scalenegroup)",
             "url": "https://dev.azure.com/scalenegroup/_apis/Identities/build-service-id",
             "id": "build-service-id",
             "uniqueName": "scalene-build@scalenegroup.visualstudio.com"
@@ -36,7 +36,7 @@
           "id": 1002,
           "parentCommentId": 0,
           "author": {
-            "displayName": "Scalene AI Code Reviewer",
+            "displayName": "DataScienceSolutions Build Service (scalenegroup)",
             "url": "https://dev.azure.com/scalenegroup/_apis/Identities/build-service-id",
             "id": "build-service-id",
             "uniqueName": "scalene-build@scalenegroup.visualstudio.com"
@@ -90,7 +90,7 @@
           "id": 1004,
           "parentCommentId": 1003,
           "author": {
-            "displayName": "Scalene AI Code Reviewer",
+            "displayName": "DataScienceSolutions Build Service (scalenegroup)",
             "url": "https://dev.azure.com/scalenegroup/_apis/Identities/build-service-id",
             "id": "build-service-id",
             "uniqueName": "scalene-build@scalenegroup.visualstudio.com"

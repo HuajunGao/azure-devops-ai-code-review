@@ -5,6 +5,7 @@ import './mock-task-lib';
 
 // Set up environment for local testing
 process.env['AZURE_DEVOPS_PAT'] = process.env['AZURE_DEVOPS_PAT'] || 'test-pat';
+process.env['System.TeamProject'] = 'DataScienceSolutions';
 process.env['Build.Reason'] = 'PullRequest';
 process.env['System.TeamFoundationCollectionUri'] = 'https://dev.azure.com/scalenegroup/';
 process.env['System.TeamProjectId'] = 'da72e5de-9de9-480e-8381-2dd6b155b6f3';
