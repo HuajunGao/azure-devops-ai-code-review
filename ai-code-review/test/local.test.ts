@@ -18,8 +18,8 @@ console.log('AZURE_DEVOPS_PAT:', process.env['AZURE_DEVOPS_PAT'] ? '[SET]' : '[N
 console.log('AZURE_OPENAI_ENDPOINT:', process.env['AZURE_OPENAI_ENDPOINT'] ? '[SET]' : '[NOT SET]');
 
 // Use real OpenAI by default, can be overridden with USE_REAL_OPENAI=0
-const useRealOpenAI = process.env.USE_REAL_OPENAI !== '0' && 
-                      !!(process.env.AZURE_OPENAI_KEY && process.env.AZURE_OPENAI_ENDPOINT);
+const useRealOpenAI = process.env.USE_REAL_OPENAI !== '0' &&
+    !!(process.env.AZURE_OPENAI_KEY && process.env.AZURE_OPENAI_ENDPOINT);
 
 console.log('🤖 OpenAI Mode:', useRealOpenAI ? 'REAL API' : 'MOCKED');
 
@@ -50,47 +50,71 @@ if (!useRealAdo) {
     // This implementation returns different mocked responses depending on the requested URL.
     // Update the branches below to hardcode different shapes per endpoint as needed.
     vi.mock('node-fetch', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const FIXTURE_DIR = path.resolve(__dirname, 'fixtures');
+
+        const tryLoadFixture = (name: string) => {
+            const p = path.join(FIXTURE_DIR, name);
+            if (fs.existsSync(p)) {
+                try {
+                    const data = JSON.parse(fs.readFileSync(p, 'utf8'));
+                    return data;
+                } catch (e) {
+                    // ignore parse errors
+                }
+            }
+            return null;
+        };
+
         const mockFetch = vi.fn(async (input: any, init?: any) => {
             const url = typeof input === 'string' ? input : (input && input.url) || '';
 
-            // PR details (single PR)
+            // Prioritize recorded fixtures
+            // PR details
             if (url.includes('/pullRequests/') && url.match(/pullRequests\/\d+\?/)) {
-                return {
-                    ok: true,
-                    json: vi.fn().mockResolvedValue({ id: Number(process.env.System_PullRequest_PullRequestId) || 1, iteration: { id: 1 } })
-                };
+                const fx = tryLoadFixture('pr-details.json');
+                if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx) };
+                return { ok: true, json: vi.fn().mockResolvedValue({ id: Number(process.env.System_PullRequest_PullRequestId) || 1, iteration: { id: 1 } }) };
             }
 
             // Iterations list
             if (url.includes('/iterations') && url.indexOf('/changes') === -1) {
-                // Return an iterations array - change value to simulate multiple iterations
-                return {
-                    ok: true,
-                    json: vi.fn().mockResolvedValue({ value: [] })
-                };
+                const fx = tryLoadFixture('iterations.json');
+                if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx) };
+                return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }) };
             }
 
             // Iteration changes
             if (url.includes('/iterations') && url.includes('/changes')) {
-                return {
-                    ok: true,
-                    json: vi.fn().mockResolvedValue({ value: [] })
-                };
+                // try iteration-<id>-changes.json
+                const m = url.match(/iterations\/(\d+)\/changes/);
+                if (m) {
+                    const id = m[1];
+                    const fx = tryLoadFixture(`iteration-${id}-changes.json`);
+                    if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx) };
+                }
+                return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }) };
             }
 
             // Threads listing
             if (url.includes('/threads')) {
-                return {
-                    ok: true,
-                    json: vi.fn().mockResolvedValue({ value: [] })
-                };
+                const fx = tryLoadFixture('threads.json');
+                if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx) };
+                return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }) };
+            }
+
+            // Comments for specific thread
+            const threadMatch = url.match(/threads\/(\d+)\/comments/);
+            if (threadMatch) {
+                const tid = threadMatch[1];
+                const fx = tryLoadFixture(`comments-thread-${tid}.json`);
+                if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx) };
+                return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }) };
             }
 
             // Default fallback mocked response
-            return {
-                ok: true,
-                json: vi.fn().mockResolvedValue({ id: 1, comments: [] })
-            };
+            return { ok: true, json: vi.fn().mockResolvedValue({ id: 1, comments: [] }) };
         });
 
         return { default: mockFetch };
@@ -103,14 +127,14 @@ if (!useRealAdo) {
 describe('Local AI Code Review Test', () => {
     it('should run the AI code review locally with your environment', async () => {
         console.log('🚀 Starting local AI code review test...');
-        
-    // Vitest/Vite will resolve TypeScript sources; do NOT call require.resolve here (it can't resolve .ts).
-    console.log('🧭 Importing ../main (resolution handled by Vitest/Vite)');
-    const { Main } = await import('../main');
-        
+
+        // Vitest/Vite will resolve TypeScript sources; do NOT call require.resolve here (it can't resolve .ts).
+        console.log('🧭 Importing ../main (resolution handled by Vitest/Vite)');
+        const { Main } = await import('../main');
+
         let errorMessage = '';
         let success = false;
-        
+
         try {
             await Main.Main();
             success = true;
@@ -119,10 +143,10 @@ describe('Local AI Code Review Test', () => {
             errorMessage = e.message || String(e);
             console.log('❌ AI Code Review failed:', errorMessage);
         }
-        
+
         // Primary goal: should not fail on OAuth token access
         expect(errorMessage).not.toContain('Allow Scripts to Access OAuth Token');
-        
+
         if (success) {
             console.log('🎉 Local testing is working perfectly!');
         } else {
