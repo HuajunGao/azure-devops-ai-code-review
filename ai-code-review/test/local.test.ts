@@ -47,12 +47,54 @@ console.log('🔗 Azure DevOps Mode:', useRealAdo ? 'REAL API' : 'MOCKED');
 
 if (!useRealAdo) {
     // Mock node-fetch for Azure DevOps calls (safe for local testing)
-    vi.mock('node-fetch', () => ({
-        default: vi.fn().mockResolvedValue({
-            ok: true,
-            json: vi.fn().mockResolvedValue({ id: 1, comments: [] })
-        })
-    }));
+    // This implementation returns different mocked responses depending on the requested URL.
+    // Update the branches below to hardcode different shapes per endpoint as needed.
+    vi.mock('node-fetch', () => {
+        const mockFetch = vi.fn(async (input: any, init?: any) => {
+            const url = typeof input === 'string' ? input : (input && input.url) || '';
+
+            // PR details (single PR)
+            if (url.includes('/pullRequests/') && url.match(/pullRequests\/\d+\?/)) {
+                return {
+                    ok: true,
+                    json: vi.fn().mockResolvedValue({ id: Number(process.env.System_PullRequest_PullRequestId) || 1, iteration: { id: 1 } })
+                };
+            }
+
+            // Iterations list
+            if (url.includes('/iterations') && url.indexOf('/changes') === -1) {
+                // Return an iterations array - change value to simulate multiple iterations
+                return {
+                    ok: true,
+                    json: vi.fn().mockResolvedValue({ value: [] })
+                };
+            }
+
+            // Iteration changes
+            if (url.includes('/iterations') && url.includes('/changes')) {
+                return {
+                    ok: true,
+                    json: vi.fn().mockResolvedValue({ value: [] })
+                };
+            }
+
+            // Threads listing
+            if (url.includes('/threads')) {
+                return {
+                    ok: true,
+                    json: vi.fn().mockResolvedValue({ value: [] })
+                };
+            }
+
+            // Default fallback mocked response
+            return {
+                ok: true,
+                json: vi.fn().mockResolvedValue({ id: 1, comments: [] })
+            };
+        });
+
+        return { default: mockFetch };
+    });
 } else {
     // When using real ADO API, make sure the PAT and endpoints are set in the environment.
     console.log('⚠️ Using real Azure DevOps API. Ensure AZURE_DEVOPS_PAT is set and you understand this test may create comments or modify PR state.');
