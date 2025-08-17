@@ -1,55 +1,109 @@
-# Local Testing for AI Code Review
+# AI Code Review - Local Test Harness
 
-This directory contains the local testing setup for the Azure DevOps AI Code Review extension.
+This directory contains tools for local testing of the AI code review pipeline.
 
-## Quick Start
+## Test Files
 
-Run the local test with your real Azure OpenAI endpoint:
+- `local.test.ts` - Main test harness that mocks Azure DevOps and OpenAI APIs
+- `mock-task-lib.ts` - Mock Azure DevOps task library functions
+- `fixtures/` - JSON fixtures for mocking Azure DevOps API responses
+
+## Fixtures Overview
+
+All fixtures contain **real API output** from Azure DevOps for realistic testing:
+
+### Core API Fixtures
+- `pr-details.json` - Real PR #1442 details from Azure DevOps API  
+- `iterations.json` - Real PR iterations (2 iterations)
+- `threads.json` - Real discussion threads (6 threads total)
+- `iteration-1-changes.json` - Real file changes for iteration 1 (3 files)
+- `iteration-2-changes.json` - Real file changes for iteration 2 (3 files)
+
+### Thread Comments (Real AI Comments)
+- `comments-thread-6357.json` - AI comment about missing KPI mappings
+- `comments-thread-6358.json` - AI comment + developer response about table name correction
+- `comments-thread-6359.json` - AI comment about null filter definition
+- `comments-thread-6360.json` - General AI review summary with cost metrics
+- `comments-thread-6361.json` - System comment about branch update
+- `comments-thread-6362.json` - Final AI review summary with updated cost metrics
+
+### Test Data Structure
+- **PR #1442**: Demo PR with typo corrections in config files
+- **6 threads**: Mix of specific line comments and general reviews
+- **Real AI feedback**: Actual OpenAI-generated comments from production use
+- **Cost tracking**: Real usage metrics ($0.008-$0.009 per review)
+
+## Environment Setup
+
+The test harness uses real Azure DevOps identifiers for accurate simulation:
 
 ```bash
+SYSTEM_TEAMFOUNDATIONCOLLECTIONURI="https://dev.azure.com/scalenegroup/"
+SYSTEM_TEAMPROJECTID="da72e5de-9de9-480e-8381-2dd6b155b6f3"  
+BUILD_REPOSITORY_ID="cadfd3f3-dd77-4bd9-aa4b-b2306c95f7dd"
+SYSTEM_PULLREQUEST_PULLREQUESTID="1442"
+SYSTEM_PULLREQUEST_SOURCECOMMITID="c99f0f862cb8dcfae0e4c09eb56a9031e1eb93b8"
+SYSTEM_PULLREQUEST_TARGETCOMMITID="6a123de1c46b57e9a434226f3e0b6faca04bb66e"  
+AZURE_DEVOPS_EXT_PAT="mock_token"
+OPENAI_API_KEY="mock_openai_key"
+INPUT_PROMPT="Code review this PR"
+```
+
+## Running Tests
+
+```bash
+cd ai-code-review
 npm test
 ```
 
-## Test Configuration
+The test validates:
+- ✅ **6 total threads** found from real API data
+- ✅ **Previous AI summary** captured from general threads  
+- ✅ **File-specific AI threads** collected for 1 file
+- ✅ **Realistic thread filtering** based on actual Azure DevOps structure
 
-The test uses your environment variables from `~/.zshrc`:
-- `AZURE_DEVOPS_PAT` - Your Azure DevOps Personal Access Token  
-- `AZURE_OPENAI_ENDPOINT` - Your Azure OpenAI deployment endpoint
-- `AZURE_OPENAI_KEY` - Your Azure OpenAI API key
-- `AZURE_OPENAI_API_VERSION` - API version (optional)
+## Updating Fixtures
 
-## Test Modes
+To refresh fixtures with new real API data:
 
-**Real OpenAI (default):**
 ```bash
+# Fetch latest real API responses (requires Azure DevOps PAT)
+cd ai-code-review/scripts
+./fetch-ado-fixtures.sh
+
+# Copy real API output to test fixtures
+cp ../comparison/pr-details.json ../test/fixtures/
+cp ../comparison/iterations.json ../test/fixtures/
+cp ../comparison/threads.json ../test/fixtures/
+cp ../comparison/iteration-*-changes.json ../test/fixtures/
+
+# Fetch real thread comments
+for thread_id in 6357 6358 6359 6360 6361 6362; do
+    curl -u ":$AZURE_DEVOPS_EXT_PAT" \
+        "https://dev.azure.com/scalenegroup/_apis/git/repositories/cadfd3f3-dd77-4bd9-aa4b-b2306c95f7dd/pullRequests/1442/threads/$thread_id/comments?api-version=7.1-preview.1" \
+        > ../test/fixtures/comments-thread-$thread_id.json
+done
+
+# Validate test harness still works
 npm test
-# Uses your real Azure OpenAI endpoint and API key
 ```
 
-**Mocked OpenAI:**
-```bash
-USE_REAL_OPENAI=0 npm test
-# Uses mocked OpenAI responses for faster testing
-```
+## Test Architecture
 
-## Files
+The test harness:
+1. **Mocks node-fetch** to intercept Azure DevOps API calls
+2. **Returns real fixtures** for each API endpoint  
+3. **Mocks OpenAI** to avoid API costs during testing
+4. **Validates pipeline logic** with realistic data structure
+5. **Tracks thread filtering** to ensure correct AI comment processing
 
-- `test/local.test.ts` - Main local test file
-- `test/mock-task-lib.ts` - Monkey-patch for azure-pipelines-task-lib
-- `run-functional.sh` - Shell script with additional options
+This approach ensures local tests match production behavior while using real Azure DevOps API response structures.
 
-## How It Works
+## Legacy Notes
 
-The test uses a monkey-patch approach to override the Azure Pipelines Task Library functions:
-- Maps your `AZURE_DEVOPS_PAT` to `System.AccessToken`
-- Maps your OpenAI environment variables to task inputs
-- Mocks Azure DevOps API calls for safe local testing
-- Optionally uses real OpenAI API calls for end-to-end testing
+Previous versions of this test harness included:
+- Real Azure OpenAI integration (`USE_REAL_OPENAI` environment variable)
+- Environment variable mapping from `~/.zshrc`
+- Shell script wrappers (`run-functional.sh`)
 
-## Expected Results
-
-✅ **Success**: Test completes with "No code changes to review" (expected when no git changes)
-❌ **OAuth Error**: Should NOT occur - indicates mock setup issue
-⚠️ **Other Errors**: May occur due to missing git context, network issues, etc. (acceptable)
-
-The primary goal is to verify that authentication and configuration work properly in your local environment.
+The current version focuses on **Azure DevOps API mocking** with **real fixtures** for more reliable and faster local testing.
