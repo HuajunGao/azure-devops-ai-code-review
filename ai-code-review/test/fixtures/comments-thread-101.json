@@ -1,0 +1,22 @@
+{
+  "value": [
+    {
+      "id": 1001,
+      "parentCommentId": 0,
+      "author": {
+        "displayName": "Scalene AI Code Reviewer",
+        "url": "https://dev.azure.com/scalenegroup/_apis/Identities/build-service-id",
+        "id": "build-service-id",
+        "uniqueName": "scalene-build@scalenegroup.visualstudio.com"
+      },
+      "content": "**AI Code Review Summary**\n\nReviewed 3 files with 5 changes. No critical issues found. Consider the following improvements:\n\n- Add error handling for network requests\n- Consider adding unit tests for new functionality",
+      "publishedDate": "2025-08-15T11:45:00.000Z",
+      "lastUpdatedDate": "2025-08-15T11:45:00.000Z",
+      "lastContentUpdatedDate": "2025-08-15T11:45:00.000Z",
+      "commentType": "text",
+      "usersLiked": [],
+      "isDeleted": false
+    }
+  ],
+  "count": 1
+}

@@ -1,0 +1,125 @@
+{
+  "value": [
+    {
+      "id": 101,
+      "publishedDate": "2025-08-15T11:45:00.000Z",
+      "lastUpdatedDate": "2025-08-15T11:45:00.000Z",
+      "comments": [
+        {
+          "id": 1001,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Scalene AI Code Reviewer",
+            "url": "https://dev.azure.com/scalenegroup/_apis/Identities/build-service-id",
+            "id": "build-service-id",
+            "uniqueName": "scalene-build@scalenegroup.visualstudio.com"
+          },
+          "content": "**AI Code Review Summary**\n\nReviewed 3 files with 5 changes. No critical issues found. Consider the following improvements:\n\n- Add error handling for network requests\n- Consider adding unit tests for new functionality",
+          "publishedDate": "2025-08-15T11:45:00.000Z",
+          "lastUpdatedDate": "2025-08-15T11:45:00.000Z",
+          "lastContentUpdatedDate": "2025-08-15T11:45:00.000Z",
+          "commentType": "text"
+        }
+      ],
+      "status": "active",
+      "threadContext": null,
+      "properties": {},
+      "identities": {},
+      "isDeleted": false
+    },
+    {
+      "id": 102,
+      "publishedDate": "2025-08-15T12:30:00.000Z",
+      "lastUpdatedDate": "2025-08-15T12:30:00.000Z",
+      "comments": [
+        {
+          "id": 1002,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Scalene AI Code Reviewer",
+            "url": "https://dev.azure.com/scalenegroup/_apis/Identities/build-service-id",
+            "id": "build-service-id",
+            "uniqueName": "scalene-build@scalenegroup.visualstudio.com"
+          },
+          "content": "Consider adding proper error handling in this method to handle network failures gracefully.",
+          "publishedDate": "2025-08-15T12:30:00.000Z",
+          "lastUpdatedDate": "2025-08-15T12:30:00.000Z",
+          "lastContentUpdatedDate": "2025-08-15T12:30:00.000Z",
+          "commentType": "text"
+        }
+      ],
+      "status": "active",
+      "threadContext": {
+        "filePath": "/ai-code-review/pullrequest.ts",
+        "leftFileStart": null,
+        "leftFileEnd": null,
+        "rightFileStart": {
+          "line": 45,
+          "offset": 1
+        },
+        "rightFileEnd": {
+          "line": 55,
+          "offset": 1
+        }
+      },
+      "properties": {},
+      "identities": {},
+      "isDeleted": false
+    },
+    {
+      "id": 103,
+      "publishedDate": "2025-08-16T09:15:00.000Z",
+      "lastUpdatedDate": "2025-08-16T15:20:00.000Z",
+      "comments": [
+        {
+          "id": 1003,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Jane Smith",
+            "url": "https://dev.azure.com/scalenegroup/_apis/Identities/reviewer1-id",
+            "id": "reviewer1-id",
+            "uniqueName": "jane.smith@scalenegroup.com"
+          },
+          "content": "This looks good! Could you also add some logging for debugging purposes?",
+          "publishedDate": "2025-08-16T09:15:00.000Z",
+          "lastUpdatedDate": "2025-08-16T09:15:00.000Z",
+          "lastContentUpdatedDate": "2025-08-16T09:15:00.000Z",
+          "commentType": "text"
+        },
+        {
+          "id": 1004,
+          "parentCommentId": 1003,
+          "author": {
+            "displayName": "Scalene AI Code Reviewer",
+            "url": "https://dev.azure.com/scalenegroup/_apis/Identities/build-service-id",
+            "id": "build-service-id",
+            "uniqueName": "scalene-build@scalenegroup.visualstudio.com"
+          },
+          "content": "Good suggestion! I've added comprehensive logging statements for better debugging and monitoring.",
+          "publishedDate": "2025-08-16T15:20:00.000Z",
+          "lastUpdatedDate": "2025-08-16T15:20:00.000Z",
+          "lastContentUpdatedDate": "2025-08-16T15:20:00.000Z",
+          "commentType": "text"
+        }
+      ],
+      "status": "active",
+      "threadContext": {
+        "filePath": "/ai-code-review/main.ts",
+        "leftFileStart": null,
+        "leftFileEnd": null,
+        "rightFileStart": {
+          "line": 120,
+          "offset": 1
+        },
+        "rightFileEnd": {
+          "line": 130,
+          "offset": 1
+        }
+      },
+      "properties": {},
+      "identities": {},
+      "isDeleted": false
+    }
+  ],
+  "count": 3
+}

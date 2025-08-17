@@ -1,0 +1,22 @@
+{
+  "value": [
+    {
+      "id": 1002,
+      "parentCommentId": 0,
+      "author": {
+        "displayName": "Scalene AI Code Reviewer",
+        "url": "https://dev.azure.com/scalenegroup/_apis/Identities/build-service-id",
+        "id": "build-service-id",
+        "uniqueName": "scalene-build@scalenegroup.visualstudio.com"
+      },
+      "content": "Consider adding proper error handling in this method to handle network failures gracefully.",
+      "publishedDate": "2025-08-15T12:30:00.000Z",
+      "lastUpdatedDate": "2025-08-15T12:30:00.000Z",
+      "lastContentUpdatedDate": "2025-08-15T12:30:00.000Z",
+      "commentType": "text",
+      "usersLiked": [],
+      "isDeleted": false
+    }
+  ],
+  "count": 1
+}

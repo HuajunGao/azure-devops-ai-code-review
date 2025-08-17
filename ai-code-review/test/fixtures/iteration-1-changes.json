@@ -1,0 +1,40 @@
+{
+  "changeEntries": [
+    {
+      "item": {
+        "objectId": "1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t",
+        "originalObjectId": "0000000000000000000000000000000000000000",
+        "gitObjectType": "blob",
+        "commitId": "1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t",
+        "path": "/ai-code-review/pullrequest.ts",
+        "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/items?path=/ai-code-review/pullrequest.ts"
+      },
+      "changeType": "edit",
+      "changeTrackingId": 1
+    },
+    {
+      "item": {
+        "objectId": "2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1a",
+        "originalObjectId": "0000000000000000000000000000000000000000",
+        "gitObjectType": "blob",
+        "commitId": "1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t",
+        "path": "/ai-code-review/main.ts",
+        "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/items?path=/ai-code-review/main.ts"
+      },
+      "changeType": "edit",
+      "changeTrackingId": 2
+    },
+    {
+      "item": {
+        "objectId": "3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1a2b",
+        "originalObjectId": "0000000000000000000000000000000000000000",
+        "gitObjectType": "blob",
+        "commitId": "1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t",
+        "path": "/ai-code-review/test/local.test.ts",
+        "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/items?path=/ai-code-review/test/local.test.ts"
+      },
+      "changeType": "add",
+      "changeTrackingId": 3
+    }
+  ]
+}

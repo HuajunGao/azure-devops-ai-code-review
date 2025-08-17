@@ -1,0 +1,75 @@
+{
+  "value": [
+    {
+      "id": 1,
+      "description": "Initial iteration",
+      "author": {
+        "displayName": "John Doe",
+        "url": "https://dev.azure.com/scalenegroup/_apis/Identities/abcd1234-5678-90ef-ghij-klmnopqrstuv",
+        "id": "abcd1234-5678-90ef-ghij-klmnopqrstuv",
+        "uniqueName": "john.doe@scalenegroup.com"
+      },
+      "authoredDate": "2025-08-15T10:30:00.000Z",
+      "pushedDate": "2025-08-15T10:30:00.000Z",
+      "sourceRefCommit": {
+        "commitId": "1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t",
+        "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/commits/1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t"
+      },
+      "targetRefCommit": {
+        "commitId": "0t9s8r7q6p5o4n3m2l1k0j9i8h7g6f5e4d3c2b1a",
+        "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/commits/0t9s8r7q6p5o4n3m2l1k0j9i8h7g6f5e4d3c2b1a"
+      },
+      "commonRefCommit": {
+        "commitId": "base123456789abcdef0123456789abcdef01234567",
+        "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/commits/base123456789abcdef0123456789abcdef01234567"
+      },
+      "hasMoreCommits": false,
+      "changeList": [
+        {
+          "allChangesIncluded": true,
+          "changeCounts": {
+            "add": 2,
+            "edit": 3,
+            "delete": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "description": "Updated based on feedback",
+      "author": {
+        "displayName": "John Doe",
+        "url": "https://dev.azure.com/scalenegroup/_apis/Identities/abcd1234-5678-90ef-ghij-klmnopqrstuv",
+        "id": "abcd1234-5678-90ef-ghij-klmnopqrstuv",
+        "uniqueName": "john.doe@scalenegroup.com"
+      },
+      "authoredDate": "2025-08-16T14:20:00.000Z",
+      "pushedDate": "2025-08-16T14:20:00.000Z",
+      "sourceRefCommit": {
+        "commitId": "2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1a",
+        "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/commits/2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1a"
+      },
+      "targetRefCommit": {
+        "commitId": "0t9s8r7q6p5o4n3m2l1k0j9i8h7g6f5e4d3c2b1a",
+        "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/commits/0t9s8r7q6p5o4n3m2l1k0j9i8h7g6f5e4d3c2b1a"
+      },
+      "commonRefCommit": {
+        "commitId": "base123456789abcdef0123456789abcdef01234567",
+        "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/commits/base123456789abcdef0123456789abcdef01234567"
+      },
+      "hasMoreCommits": false,
+      "changeList": [
+        {
+          "allChangesIncluded": true,
+          "changeCounts": {
+            "add": 1,
+            "edit": 2,
+            "delete": 0
+          }
+        }
+      ]
+    }
+  ],
+  "count": 2
+}

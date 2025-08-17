@@ -1,0 +1,56 @@
+{
+  "repository": {
+    "id": "12345678-1234-1234-1234-123456789abc",
+    "name": "azure-devops-ai-code-review-pipeline",
+    "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc",
+    "project": {
+      "id": "da72e5de-9de9-480e-8381-2dd6b155b6f3",
+      "name": "ScaleneGroup",
+      "state": "wellFormed",
+      "visibility": "private"
+    }
+  },
+  "pullRequestId": 1442,
+  "codeReviewId": 1442,
+  "status": "active",
+  "createdBy": {
+    "displayName": "John Doe",
+    "url": "https://dev.azure.com/scalenegroup/_apis/Identities/abcd1234-5678-90ef-ghij-klmnopqrstuv",
+    "id": "abcd1234-5678-90ef-ghij-klmnopqrstuv",
+    "uniqueName": "john.doe@scalenegroup.com",
+    "imageUrl": "https://dev.azure.com/scalenegroup/_api/_common/identityImage?id=abcd1234-5678-90ef-ghij-klmnopqrstuv"
+  },
+  "creationDate": "2025-08-15T10:30:00.000Z",
+  "title": "Add AI code review improvements",
+  "description": "This PR adds improvements to the AI code review functionality including better error handling and enhanced comment processing.",
+  "sourceRefName": "refs/heads/feature/ai-improvements",
+  "targetRefName": "refs/heads/main",
+  "mergeStatus": "succeeded",
+  "isDraft": false,
+  "mergeId": "98765432-4321-4321-4321-987654321fed",
+  "lastMergeSourceCommit": {
+    "commitId": "1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t",
+    "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/commits/1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t"
+  },
+  "lastMergeTargetCommit": {
+    "commitId": "0t9s8r7q6p5o4n3m2l1k0j9i8h7g6f5e4d3c2b1a",
+    "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/commits/0t9s8r7q6p5o4n3m2l1k0j9i8h7g6f5e4d3c2b1a"
+  },
+  "lastMergeCommit": {
+    "commitId": "2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1a",
+    "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/commits/2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1a"
+  },
+  "reviewers": [
+    {
+      "reviewerUrl": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/pullRequests/1442/reviewers/reviewer1",
+      "vote": 0,
+      "hasDeclined": false,
+      "isFlagged": false,
+      "displayName": "Jane Smith",
+      "url": "https://dev.azure.com/scalenegroup/_apis/Identities/reviewer1-id",
+      "id": "reviewer1-id",
+      "uniqueName": "jane.smith@scalenegroup.com"
+    }
+  ],
+  "url": "https://dev.azure.com/scalenegroup/_apis/git/repositories/12345678-1234-1234-1234-123456789abc/pullRequests/1442"
+}
