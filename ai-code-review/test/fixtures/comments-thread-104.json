@@ -1,0 +1,22 @@
+{
+  "value": [
+    {
+      "id": 1005,
+      "parentCommentId": 0,
+      "author": {
+        "displayName": "DataScienceSolutions Build Service (scalenegroup)",
+        "url": "https://dev.azure.com/scalenegroup/_apis/Identities/build-service-id",
+        "id": "build-service-id",
+        "uniqueName": "scalene-build@scalenegroup.visualstudio.com"
+      },
+      "content": "New test file added. Consider adding more comprehensive test cases to cover edge scenarios.",
+      "publishedDate": "2025-08-15T14:00:00.000Z",
+      "lastUpdatedDate": "2025-08-15T14:00:00.000Z",
+      "lastContentUpdatedDate": "2025-08-15T14:00:00.000Z",
+      "commentType": "text",
+      "usersLiked": [],
+      "isDeleted": false
+    }
+  ],
+  "count": 1
+}
