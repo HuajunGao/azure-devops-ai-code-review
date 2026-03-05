@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { TestConfig } from './test-runner';
+import { TestConfig } from '../test-runner';
 
 export class MockManager {
     static setupAPIMocks(config: TestConfig) {

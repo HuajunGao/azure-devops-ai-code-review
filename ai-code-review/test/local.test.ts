@@ -98,7 +98,7 @@ describe('AI Code Review - Local Tests', () => {
             const result = await runner.runPreset('large-diff');
 
             expect(result.chunksProcessed).toBeGreaterThan(1);
-            expect(result.tokenUsage.total).toBeGreaterThan(0);
+            expect(result.tokenUsage?.total ?? 0).toBeGreaterThan(0);
         });
     });
 
@@ -118,8 +118,8 @@ describe('AI Code Review - Local Tests', () => {
             });
 
             expect(result.success).toBe(true);
-            expect(result.tokenUsage.prompt).toBeGreaterThan(0);
-            expect(result.tokenUsage.completion).toBeGreaterThan(0);
+            expect(result.tokenUsage?.prompt ?? 0).toBeGreaterThan(0);
+            expect(result.tokenUsage?.completion ?? 0).toBeGreaterThan(0);
         }, 60000);
     });
 });
