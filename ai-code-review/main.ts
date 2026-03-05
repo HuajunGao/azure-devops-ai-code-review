@@ -591,3 +591,9 @@ export class Main {
         tl.setResult(tl.TaskResult.Succeeded, "Pull Request reviewed.");
     }
 }
+
+Main.Main().catch((error) => {
+    const message = error instanceof Error ? (error.stack || error.message) : String(error);
+    console.error(`Unhandled error during AI code review task execution: ${message}`);
+    tl.setResult(tl.TaskResult.Failed, `Unhandled error during AI code review task execution: ${message}`);
+});
