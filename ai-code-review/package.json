@@ -6,8 +6,17 @@
   "scripts": {
     "test": "vitest test/local.test.ts",
     "test:all": "vitest",
+    "test:basic": "vitest test/local.test.ts -t 'should run basic review'",
+    "test:first-review": "vitest test/local.test.ts -t 'should handle first-time PR review'",
+    "test:follow-up": "vitest test/local.test.ts -t 'should handle follow-up review'",
+    "test:large-diff": "vitest test/local.test.ts -t 'should handle large diffs'",
+    "test:real-openai": "vitest test/local.test.ts -t 'should work with real OpenAI API'",
+    "test:errors": "vitest test/local.test.ts -t 'Error Handling'",
+    "test:config": "vitest test/local.test.ts -t 'Configuration Options'",
     "build": "tsc --build tsconfig.json",
-    "clean": "rimraf dist"
+    "clean": "rimraf dist",
+    "scenario:demo": "node test/real-scenario.mjs --base test/scenarios/demo/base.ts --issue test/scenarios/demo/issue.ts --fix test/scenarios/demo/fix.ts --file demo.ts",
+    "scenario": "node test/real-scenario.mjs"
   },
   "keywords": [],
   "author": "Scalene",

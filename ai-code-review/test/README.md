@@ -56,6 +56,49 @@ cd ai-code-review
 npm test
 ```
 
+## Real Local Scenario Runner (No Azure DevOps Required)
+
+Use this to test real model behavior locally with your own files:
+
+- First pass: review `base -> issue` and print line comments
+- Follow-up pass: review `issue -> fix` and print which issues were resolved/unresolved
+
+### Files
+
+- `test/real-scenario.mjs` - standalone runner for local scenario testing
+- `test/scenarios/demo/` - sample scenario (`base.ts`, `issue.ts`, `fix.ts`)
+
+### Required Environment Variables
+
+- `AZURE_OPENAI_ENDPOINT`
+- `AZURE_OPENAI_KEY`
+- Optional: `AZURE_OPENAI_API_VERSION`
+- Optional: `AZURE_OPENAI_DEPLOYMENT` (or pass `--model`)
+
+### Quick Start
+
+```bash
+cd ai-code-review
+npm run scenario:demo
+```
+
+### Custom Scenario
+
+```bash
+cd ai-code-review
+npm run scenario -- \
+  --base /path/to/base.ts \
+  --issue /path/to/issue.ts \
+  --fix /path/to/fix.ts \
+  --file src/example.ts \
+  --model gpt-5-mini \
+  --reasoning-effort medium
+```
+
+Notes:
+- `--reasoning-effort` supports `low|medium|high`; omit it for model default.
+- The runner prints raw JSON so you can compare model behavior across versions.
+
 The test validates:
 - ✅ **6 total threads** found from real API data
 - ✅ **Previous AI summary** captured from general threads  
