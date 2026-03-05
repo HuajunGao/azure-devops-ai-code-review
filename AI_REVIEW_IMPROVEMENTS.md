@@ -14,7 +14,7 @@ This document contains an actionable, prioritized plan to improve the AI code re
 - [ ] Add token-budgeting, chunking & hierarchical summarization.
 - [ ] Improve priority extraction and fallback heuristics.
 - [ ] Preserve human comments when `overwriteComments` is used.
-- [ ] Add idempotency & deduplication when posting comments.
+- [x] Add idempotency & deduplication when posting comments.
 - [ ] Add retries and exponential backoff for API calls.
 - [ ] Add observability: token metrics & telemetry.
 
@@ -295,6 +295,11 @@ This document contains an actionable, prioritized plan to improve the AI code re
 - Re-run: no duplicate comments created.
 
 **Effort**: low-medium — **Risk**: low
+
+### Status
+- Implemented in `ai-code-review/pullrequest.ts`.
+- Added metadata-based duplicate detection (`commentId`) before posting comments/replies.
+- Re-runs now skip creating duplicate bot comments for the same issue hash.
 
 ---
 

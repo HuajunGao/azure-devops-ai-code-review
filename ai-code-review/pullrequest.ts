@@ -14,6 +14,18 @@ interface CommentMetadataOptions {
     threadId?: number;
 }
 
+interface ParsedCommentMetadata {
+    bot?: string;
+    version?: string;
+    file?: string | null;
+    range?: number[];
+    commentId?: string;
+    iterationId?: number;
+    model?: string | null;
+    kind?: CommentKind;
+    threadId?: number;
+}
+
 export class PullRequest {
     private readonly _httpsAgent: Agent;
 
@@ -24,6 +36,7 @@ export class PullRequest {
     private readonly _author: string;
     private _cachedIterations: any = null;
     private static readonly METADATA_TRAILER_REGEX = /\n?<!-- ai-review:\{[\s\S]*\} -->\s*$/;
+    private static readonly METADATA_INLINE_REGEX = /<!-- ai-review:(\{[\s\S]*?\}) -->/;
 
     constructor() {
         this._httpsAgent = new Agent({ rejectUnauthorized: false });
@@ -256,6 +269,63 @@ export class PullRequest {
         return `${baseContent}\n\n${metadataTag}`;
     }
 
+    private extractCommentMetadata(content: string): ParsedCommentMetadata | null {
+        const match = PullRequest.METADATA_INLINE_REGEX.exec(content);
+        if (!match?.[1]) {
+            return null;
+        }
+
+        try {
+            const parsed = JSON.parse(match[1]) as ParsedCommentMetadata;
+            return parsed;
+        } catch (error) {
+            console.warn(`Failed to parse ai-review metadata from comment: ${error}`);
+            return null;
+        }
+    }
+
+    private async findExistingCommentByMetadataId(commentId: string, threadId?: number): Promise<{ threadId: number; commentId: number } | null> {
+        if (!commentId) {
+            return null;
+        }
+
+        const scanThread = async (thread: any): Promise<{ threadId: number; commentId: number } | null> => {
+            const threadIdValue = thread?.id;
+            if (typeof threadIdValue !== 'number') {
+                return null;
+            }
+
+            const comments = await this.GetComments(thread);
+            if (!Array.isArray(comments?.value)) {
+                return null;
+            }
+
+            for (const c of comments.value) {
+                const content = typeof c?.content === 'string' ? c.content : '';
+                const metadata = this.extractCommentMetadata(content);
+                if (metadata?.commentId === commentId && typeof c?.id === 'number') {
+                    return { threadId: threadIdValue, commentId: c.id };
+                }
+            }
+
+            return null;
+        };
+
+        if (typeof threadId === 'number') {
+            return scanThread({ id: threadId });
+        }
+
+        const threads = await this.GetThreads();
+        for (const thread of threads) {
+            const existing = await scanThread(thread);
+            if (existing) {
+                return existing;
+            }
+        }
+
+        return null;
+    }
+
     public async AddComment(fileName: string, comment: string, startLine: number, endLine: number, metadataOptions?: CommentMetadataOptions): Promise<{ ok: boolean; threadId?: number; commentId?: number; }> {
         try {
             const now = new Date().toISOString();
@@ -276,6 +346,15 @@ export class PullRequest {
                 currentIteration,
                 metadataOptions
             );
+            const metadata = this.extractCommentMetadata(commentWithMetadata);
+            const metadataCommentId = metadata?.commentId;
+            if (metadataCommentId) {
+                const existing = await this.findExistingCommentByMetadataId(metadataCommentId);
+                if (existing) {
+                    console.info(`Skipping duplicate AddComment for metadata commentId ${metadataCommentId} (thread ${existing.threadId}, comment ${existing.commentId})`);
+                    return { ok: true, threadId: existing.threadId, commentId: existing.commentId };
+                }
+            }
 
             // Get iterations to find the correct changeTrackingId for the file
             let fileChangeTrackingId = 1; // Default fallback
@@ -392,6 +471,15 @@ export class PullRequest {
                     threadId
                 }
             );
+            const metadata = this.extractCommentMetadata(contentWithMetadata);
+            const metadataCommentId = metadata?.commentId;
+            if (metadataCommentId) {
+                const existing = await this.findExistingCommentByMetadataId(metadataCommentId, threadId);
+                if (existing) {
+                    console.info(`Skipping duplicate ReplyToThread for metadata commentId ${metadataCommentId} (thread ${threadId}, comment ${existing.commentId})`);
+                    return true;
+                }
+            }
             const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${threadId}/comments?api-version=${apiVersion}`;
             const body: any = {
                 commentType: 1,
