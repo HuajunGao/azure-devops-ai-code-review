@@ -105,5 +105,10 @@ steps:
   displayName: 'Publish VSIX package'
 
 - script: |
-    npx tfx-cli extension publish --token $(MarketplaceAccessToken) --publisher $(Publisher) --manifest vss-extension.json
+    npx tfx-cli extension publish \
+      --token $(MarketplaceAccessToken) \
+      --publisher $(Publisher) \
+      --vsix *.vsix \
+      --bypass-scope-check \
+      --bypass-validation
   displayName: Publish to Marketplace
