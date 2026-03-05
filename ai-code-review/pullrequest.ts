@@ -1,9 +1,18 @@
 import * as tl from "azure-pipelines-task-lib/task";
 import { Agent } from "https";
 import fetch from 'node-fetch';
+import { createHash } from 'crypto';
 import { getBuildServiceName, ADO_API_VERSION } from './utils/devops';
 
 const apiVersion = ADO_API_VERSION;
+type CommentKind = 'summary' | 'line' | 'followup-reply' | 'followup-new';
+
+interface CommentMetadataOptions {
+    model?: string;
+    extensionVersion?: string;
+    kind?: CommentKind;
+    threadId?: number;
+}
 
 export class PullRequest {
     private readonly _httpsAgent: Agent;
@@ -14,6 +23,7 @@ export class PullRequest {
     private readonly _pullRequestId: string;
     private readonly _author: string;
     private _cachedIterations: any = null;
+    private static readonly METADATA_TRAILER_REGEX = /\n?<!-- ai-review:\{[\s\S]*\} -->\s*$/;
 
     constructor() {
         this._httpsAgent = new Agent({ rejectUnauthorized: false });
@@ -188,7 +198,65 @@ export class PullRequest {
         return latestIteration.id;
     }
 
-    public async AddComment(fileName: string, comment: string, startLine: number, endLine: number): Promise<{ ok: boolean; threadId?: number; commentId?: number; }> {
+    private normalizeFilePath(filePath: string): string {
+        if (!filePath) {
+            return '';
+        }
+        return filePath.startsWith('/') ? filePath.substring(1) : filePath;
+    }
+
+    private normalizeCommentBody(content: string): string {
+        return content
+            .replace(PullRequest.METADATA_TRAILER_REGEX, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    private buildCommentMetadataTag(
+        comment: string,
+        fileName: string,
+        startLine: number,
+        endLine: number,
+        iterationId: number,
+        options?: CommentMetadataOptions
+    ): string {
+        const normalizedFile = this.normalizeFilePath(fileName);
+        const normalizedComment = this.normalizeCommentBody(comment);
+        const hashSeed = `${normalizedFile}:${startLine}:${endLine}:${normalizedComment}`;
+        const commentId = createHash('sha1').update(hashSeed).digest('hex').substring(0, 12);
+
+        const payload: any = {
+            bot: 'ai-review-bot',
+            version: options?.extensionVersion || 'unknown',
+            file: normalizedFile || null,
+            range: [startLine, endLine],
+            commentId,
+            iterationId,
+            model: options?.model || null,
+            kind: options?.kind || (normalizedFile ? 'line' : 'summary')
+        };
+
+        if (typeof options?.threadId === 'number') {
+            payload.threadId = options.threadId;
+        }
+
+        return `<!-- ai-review:${JSON.stringify(payload)} -->`;
+    }
+
+    private appendCommentMetadata(
+        comment: string,
+        fileName: string,
+        startLine: number,
+        endLine: number,
+        iterationId: number,
+        options?: CommentMetadataOptions
+    ): string {
+        const baseContent = comment.replace(PullRequest.METADATA_TRAILER_REGEX, '').trimEnd();
+        const metadataTag = this.buildCommentMetadataTag(comment, fileName, startLine, endLine, iterationId, options);
+        return `${baseContent}\n\n${metadataTag}`;
+    }
+
+    public async AddComment(fileName: string, comment: string, startLine: number, endLine: number, metadataOptions?: CommentMetadataOptions): Promise<{ ok: boolean; threadId?: number; commentId?: number; }> {
         try {
             const now = new Date().toISOString();
 
@@ -200,6 +268,14 @@ export class PullRequest {
             }
 
             const currentIteration = prDetails.iteration?.id ?? 1;
+            const commentWithMetadata = this.appendCommentMetadata(
+                comment,
+                fileName,
+                startLine,
+                endLine,
+                currentIteration,
+                metadataOptions
+            );
 
             // Get iterations to find the correct changeTrackingId for the file
             let fileChangeTrackingId = 1; // Default fallback
@@ -215,7 +291,7 @@ export class PullRequest {
                 id: -1,
                 comments: [
                     {
-                        content: comment,
+                        content: commentWithMetadata,
                         commentType: 1
                     }
                 ],
@@ -300,12 +376,26 @@ export class PullRequest {
     /**
      * Reply to an existing PR thread with a new comment.
      */
-    public async ReplyToThread(threadId: number, content: string, parentCommentId?: number): Promise<boolean> {
+    public async ReplyToThread(threadId: number, content: string, parentCommentId?: number, metadataOptions?: CommentMetadataOptions): Promise<boolean> {
         try {
+            const prDetails = await this.getPullRequestDetails();
+            const currentIteration = prDetails?.iteration?.id ?? 1;
+            const contentWithMetadata = this.appendCommentMetadata(
+                content,
+                '',
+                1,
+                1,
+                currentIteration,
+                {
+                    ...metadataOptions,
+                    kind: metadataOptions?.kind || 'followup-reply',
+                    threadId
+                }
+            );
             const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${threadId}/comments?api-version=${apiVersion}`;
             const body: any = {
                 commentType: 1,
-                content: content
+                content: contentWithMetadata
             };
             if (parentCommentId) {
                 body.parentCommentId = parentCommentId;

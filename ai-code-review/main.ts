@@ -428,7 +428,11 @@ export class Main {
                                         : undefined;
                                     console.info(`FOLLOW-UP: Acknowledging and resolving thread ${ack.threadId}`);
                                     if (ack.message && ack.message.trim().length > 0) {
-                                        await this._pullRequest.ReplyToThread(ack.threadId, ack.message, parentId);
+                                        await this._pullRequest.ReplyToThread(ack.threadId, ack.message, parentId, {
+                                            model: modelUsed,
+                                            extensionVersion,
+                                            kind: 'followup-reply'
+                                        });
                                     }
                                     await this._pullRequest.ResolveThread(ack.threadId, 2);
                                 }
@@ -448,7 +452,11 @@ export class Main {
                                     for (const nc of followUp.newComments) {
                                         if (nc.startLine > 0 && nc.endLine > 0 && nc.comment && nc.comment.indexOf('NO_COMMENT') < 0) {
                                             console.info(`FOLLOW-UP: Adding new comment for ${fileToReview} lines ${nc.startLine}-${nc.endLine}`);
-                                            await this._pullRequest.AddComment(fileToReview, nc.comment, nc.startLine, nc.endLine);
+                                            await this._pullRequest.AddComment(fileToReview, nc.comment, nc.startLine, nc.endLine, {
+                                                model: modelUsed,
+                                                extensionVersion,
+                                                kind: 'followup-new'
+                                            });
                                         }
                                     }
                                 }
@@ -492,7 +500,11 @@ export class Main {
                                     let validEndLine = lineComment.endLine;
 
                                     console.info(`Adding comment for ${lineComment.fileName} from line ${validStartLine} to ${validEndLine}`);
-                                    await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine);
+                                    await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine, {
+                                        model: modelUsed,
+                                        extensionVersion,
+                                        kind: 'line'
+                                    });
                                 } else {
                                     console.warn(`Skipping comment for ${lineComment.fileName} - invalid line numbers: startLine ${lineComment.startLine}, endLine ${lineComment.endLine}`);
                                 }
@@ -566,7 +578,11 @@ export class Main {
         // Add comment for the full diff review
         if (summaryResult.summary && summaryResult.summary.indexOf('NO_COMMENT') < 0) {
             console.info(`Completed summary review for ${filesToReview.length} files`);
-            await this._pullRequest.AddComment("", comment, 1, 1); // Add full diff summary comment
+            await this._pullRequest.AddComment("", comment, 1, 1, {
+                model: modelUsed,
+                extensionVersion,
+                kind: 'summary'
+            }); // Add full diff summary comment
         } else {
             console.info(`No comments for full diff summary`);
         }

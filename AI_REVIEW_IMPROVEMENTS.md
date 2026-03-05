@@ -6,7 +6,7 @@ This document contains an actionable, prioritized plan to improve the AI code re
 
 ## Checklist
 
-- [ ] Add deterministic comment metadata to all bot comments.
+- [x] Add deterministic comment metadata to all bot comments.
 - [ ] Create or reuse a single bot-controlled summary thread.
 - [ ] Require strict JSON schemas from the LLM outputs and add parse/error handling.
 - [ ] Provide prior and current hunk context to follow-up prompts.
@@ -49,6 +49,12 @@ This document contains an actionable, prioritized plan to improve the AI code re
 - Integration: post to a test PR (or mock) and re-read metadata.
 
 **Effort**: low — **Risk**: low
+
+### Status
+- Implemented in `ai-code-review/pullrequest.ts` and `ai-code-review/main.ts`.
+- Bot comments now append hidden metadata in the format:
+  - `<!-- ai-review:{...} -->`
+- Metadata includes normalized file path, line range, stable SHA1-based `commentId`, iteration id, model, extension version, and comment kind.
 
 ---
 
