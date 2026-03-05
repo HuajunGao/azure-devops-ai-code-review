@@ -8,7 +8,7 @@ This document contains an actionable, prioritized plan to improve the AI code re
 
 - [x] Add deterministic comment metadata to all bot comments.
 - [ ] Create or reuse a single bot-controlled summary thread.
-- [ ] Require strict JSON schemas from the LLM outputs and add parse/error handling.
+- [x] Require strict JSON schemas from the LLM outputs and add parse/error handling.
 - [ ] Provide prior and current hunk context to follow-up prompts.
 - [ ] Implement fuzzy mapping for moved/renamed code.
 - [ ] Add token-budgeting, chunking & hierarchical summarization.
@@ -143,6 +143,13 @@ This document contains an actionable, prioritized plan to improve the AI code re
 - Unit: valid JSON parsing, PARSE_ERROR handling, and safe behavior when non-JSON returned.
 
 **Effort**: medium — **Risk**: medium (prompt tuning needed)
+
+### Status
+- Implemented in `ai-code-review/chatCompletion.ts`.
+- Line-by-line and follow-up prompts now explicitly require JSON-only responses.
+- Added `PARSE_ERROR` handling path to avoid brittle behavior when model output is malformed.
+- Added JSON parsing helper that can parse direct JSON or fenced `json` blocks.
+- File priority extraction now attempts JSON-first parsing and falls back to markdown table parsing.
 
 ---
 

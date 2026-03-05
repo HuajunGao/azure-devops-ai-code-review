@@ -12,6 +12,11 @@ interface FilePriorityInfo {
     priority: FilePriority;
 }
 
+interface ParseErrorPayload {
+    error: 'PARSE_ERROR';
+    raw?: string;
+}
+
 export class ChatCompletion {
     private readonly systemMessage: string = ''; // Initialize an empty system message
     private readonly baseReviewCriteria: string = ''; // Shared criteria for both summary and line review
@@ -113,7 +118,7 @@ export class ChatCompletion {
         
         ${this.diffFormatDescription}
         
-        RESPONSE FORMAT: Return your response as a JSON object with this structure:
+        RESPONSE FORMAT: Return ONLY valid JSON (no markdown, no prose) with this structure:
         {
           "comments": [
             {
@@ -132,6 +137,7 @@ export class ChatCompletion {
         For single-line comments, set startLine = endLine. For issues affecting multiple related lines (like enum definitions, related variable declarations, etc.), provide startLine and endLine to create a block comment.
         
         If no critical issues are found, return: {"comments": []}
+        If you cannot comply with the JSON schema, return: {"error":"PARSE_ERROR","raw":"<reason>"}.
         
         Review the entire diff first, identify the most critical issues, then provide comments. Group related issues that affect the same logical code block into a single block comment when appropriate.`;
 
@@ -160,6 +166,16 @@ export class ChatCompletion {
         - LOW: Styling, documentation, minor config changes, test files, formatting
 
         NOTE: Files marked as HIGH priority will be automatically sent for detailed line-by-line review to provide specific, actionable feedback on critical issues.
+
+        At the end of the response, append a JSON code block for deterministic parsing:
+        \`\`\`json
+        {
+          "filePriorities": [
+            { "fileName": "src/foo.ts", "priority": "HIGH", "notes": "Critical bug risk" }
+          ]
+        }
+        \`\`\`
+        The JSON block must be valid JSON.
         `;
         }
     }
@@ -182,6 +198,32 @@ export class ChatCompletion {
         }
 
         return this._openAi.chat.completions.create(request);
+    }
+
+    private parseJsonFromContent(content: string): any | null {
+        const trimmed = content.trim();
+        if (!trimmed) {
+            return null;
+        }
+
+        // Direct JSON
+        try {
+            return JSON.parse(trimmed);
+        } catch {
+            // continue
+        }
+
+        // JSON fenced code block
+        const fencedMatch = trimmed.match(/```json\s*([\s\S]*?)```/i) || trimmed.match(/```\s*([\s\S]*?)```/i);
+        if (fencedMatch?.[1]) {
+            try {
+                return JSON.parse(fencedMatch[1].trim());
+            } catch {
+                // continue
+            }
+        }
+
+        return null;
     }
 
     public async GenerateSummary(diff: string, fileName: string): Promise<{ summary: string, promptTokens: number, completionTokens: number }> {
@@ -282,15 +324,19 @@ export class ChatCompletion {
         const responseContent = reviewResponse.choices[0].message.content ?? '';
 
         try {
-            // Try to parse as JSON first
-            const jsonResponse = JSON.parse(responseContent);
-            if (jsonResponse.comments && Array.isArray(jsonResponse.comments)) {
+            const jsonResponse = this.parseJsonFromContent(responseContent);
+            if (jsonResponse && (jsonResponse as ParseErrorPayload).error === 'PARSE_ERROR') {
+                tl.warning(`Model returned PARSE_ERROR for line review (${fileName}): ${(jsonResponse as ParseErrorPayload).raw ?? 'no details'}`);
+                comments = [];
+            } else if (jsonResponse?.comments && Array.isArray(jsonResponse.comments)) {
                 comments = jsonResponse.comments.map((item: any) => ({
                     fileName,
                     startLine: parseInt(item.startLine || item.lineNumber), // Support both new and old format
                     endLine: parseInt(item.endLine || item.lineNumber), // Support both new and old format
                     comment: item.comment
                 }));
+            } else {
+                comments = [];
             }
         } catch (jsonError) {
             // Fallback to regex parsing if JSON parsing fails
@@ -386,6 +432,22 @@ export class ChatCompletion {
         const filePriorities: FilePriorityInfo[] = [];
         
         try {
+            const parsed = this.parseJsonFromContent(summary);
+            if (parsed?.filePriorities && Array.isArray(parsed.filePriorities)) {
+                for (const item of parsed.filePriorities) {
+                    const fileName = String(item?.fileName || '').trim();
+                    const priority = String(item?.priority || '').toUpperCase();
+                    if (fileName && this.isValidPriority(priority)) {
+                        filePriorities.push({ fileName, priority });
+                    }
+                }
+
+                if (filePriorities.length > 0) {
+                    console.info(`Extracted ${filePriorities.length} file priorities from summary JSON block`);
+                    return filePriorities;
+                }
+            }
+
             const tableRows = this.findTableRows(summary);
             
             for (const row of tableRows) {
@@ -576,7 +638,7 @@ export class ChatCompletion {
 
         ${this.diffFormatDescription}
 
-        RESPONSE FORMAT (JSON):
+        RESPONSE FORMAT (JSON only):
         {
           "acknowledgements": [ { "threadId": 123, "message": "One-line acknowledgement" } ],
           "resolvedThreadIds": [123],
@@ -589,7 +651,9 @@ export class ChatCompletion {
         Rules:
         - Only acknowledge threads that appear fixed. Do not generate replies for unresolved threads.
         - Do not duplicate prior comments. Only include newComments for genuinely new issues.
-        - Keep acknowledgement messages concise (max 1 sentence).`;
+        - Keep acknowledgement messages concise (max 1 sentence).
+        - If you cannot comply with JSON schema, return: {"error":"PARSE_ERROR","raw":"<reason>"}.
+        `;
 
         const priorThreadsJson = JSON.stringify(previousThreads, null, 2);
         const userContent = `PRIOR AI THREADS (JSON):\n${priorThreadsJson}\n\nLATEST NUMBERED DIFF for ${fileName}:\n${numberedDiffText}`;
@@ -613,22 +677,26 @@ export class ChatCompletion {
         let newComments: { fileName: string; startLine: number; endLine: number; comment: string; threadId?: number }[] = [];
 
         try {
-            const parsed = JSON.parse(content);
-            if (Array.isArray(parsed.acknowledgements)) {
+            const parsed = this.parseJsonFromContent(content);
+            if (parsed && (parsed as ParseErrorPayload).error === 'PARSE_ERROR') {
+                tl.warning(`Model returned PARSE_ERROR for follow-up (${fileName}): ${(parsed as ParseErrorPayload).raw ?? 'no details'}`);
+            } else if (parsed && Array.isArray(parsed.acknowledgements)) {
                 acknowledgements = parsed.acknowledgements
                     .filter((a: any) => typeof a?.threadId === 'number' && typeof a?.message === 'string')
                     .map((a: any) => ({ threadId: a.threadId, message: a.message }));
-            }
-            if (Array.isArray(parsed.resolvedThreadIds)) {
-                resolvedThreadIds = parsed.resolvedThreadIds.filter((id: any) => typeof id === 'number');
-            }
-            if (Array.isArray(parsed.unresolvedThreadIds)) {
-                unresolvedThreadIds = parsed.unresolvedThreadIds.filter((id: any) => typeof id === 'number');
-            }
-            if (Array.isArray(parsed.newComments)) {
-                newComments = parsed.newComments
+                if (Array.isArray(parsed.resolvedThreadIds)) {
+                    resolvedThreadIds = parsed.resolvedThreadIds.filter((id: any) => typeof id === 'number');
+                }
+                if (Array.isArray(parsed.unresolvedThreadIds)) {
+                    unresolvedThreadIds = parsed.unresolvedThreadIds.filter((id: any) => typeof id === 'number');
+                }
+                if (Array.isArray(parsed.newComments)) {
+                    newComments = parsed.newComments
                     .filter((c: any) => typeof c?.startLine === 'number' && typeof c?.endLine === 'number' && typeof c?.comment === 'string')
                     .map((c: any) => ({ fileName: c.fileName || fileName, startLine: c.startLine, endLine: c.endLine, comment: c.comment, threadId: typeof c.threadId === 'number' ? c.threadId : undefined }));
+                }
+            } else {
+                tl.warning(`Follow-up response for ${fileName} was not valid JSON. Raw content: ${content}`);
             }
         } catch (e) {
             tl.warning(`Failed to parse follow-up JSON for ${fileName}. Raw content: ${content}. Error: ${e}`);
