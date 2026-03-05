@@ -166,6 +166,20 @@
             "helpMarkDown": "Temperature parameter for the model to control randomness in the output."
         },
         {
+            "name": "modelReasoningEffort",
+            "type": "pickList",
+            "label": "Model Reasoning Effort",
+            "defaultValue": "NONE",
+            "required": false,
+            "options": {
+                "NONE": "NONE - Use model default behavior",
+                "LOW": "LOW - Faster, lower reasoning effort",
+                "MEDIUM": "MEDIUM - Balanced reasoning effort",
+                "HIGH": "HIGH - Deepest reasoning effort"
+            },
+            "helpMarkDown": "Optional reasoning effort hint for supported reasoning models. Leave as NONE to use the model default."
+        },
+        {
             "name": "enableLineByLineReview",
             "type": "boolean",
             "label": "Enable Line By Line Review",

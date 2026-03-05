@@ -50,6 +50,15 @@ export class Main {
         const overwriteComments = tl.getInput('overwriteComments', false)!;
         const modelTop_p = parseFloat(tl.getInput('modelTop_p', false) ?? '1.0'); // Model Top_p
         const modelTemperature = parseFloat(tl.getInput('modelTemperature', false) ?? '1.0'); // Model Temperature
+        const modelReasoningEffortInput = (tl.getInput('modelReasoningEffort', false) ?? '').trim().toUpperCase();
+        let modelReasoningEffort: 'low' | 'medium' | 'high' | undefined;
+        if (modelReasoningEffortInput && modelReasoningEffortInput !== 'NONE') {
+            if (modelReasoningEffortInput === 'LOW' || modelReasoningEffortInput === 'MEDIUM' || modelReasoningEffortInput === 'HIGH') {
+                modelReasoningEffort = modelReasoningEffortInput.toLowerCase() as 'low' | 'medium' | 'high';
+            } else {
+                console.warn(`Invalid modelReasoningEffort value "${modelReasoningEffortInput}". Ignoring and using model default.`);
+            }
+        }
         const lowestPriorityToReview = tl.getInput('lowestPriorityToReview', false) || 'HIGH'; // Lowest priority level for line-by-line review
 
 
@@ -72,6 +81,22 @@ export class Main {
             return filePriorityLevel >= minPriorityLevel;
         }
 
+        function hasChangedLineInRange(startLine: number, endLine: number, changedLines: Set<number>, padding: number = 1): boolean {
+            if (changedLines.size === 0) {
+                return false;
+            }
+
+            const normalizedStart = Math.min(startLine, endLine) - padding;
+            const normalizedEnd = Math.max(startLine, endLine) + padding;
+            for (const line of changedLines) {
+                if (line >= normalizedStart && line <= normalizedEnd) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         // Initialize Azure OpenAI client
         const client = new AzureOpenAI({
             endpoint: endpointUrl,
@@ -89,6 +114,7 @@ export class Main {
         }
 
         console.info("Deployment Name:", modelUsed);
+        console.info(`Model Reasoning Effort: ${modelReasoningEffort ?? 'default'}`);
 
         // Instantiate Repository and PullRequest objects
         this._repository = new Repository();
@@ -200,6 +226,7 @@ export class Main {
             maxTokens,
             modelTop_p,
             modelTemperature,
+            modelReasoningEffort,
             filesToReview.length
         );
 
@@ -336,68 +363,103 @@ export class Main {
 
                     // Use the numbered diff for better AI analysis
                     const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
+                    const changedLineNumbers = new Set<number>([
+                        ...enhancedDiff.addedLines.map(line => line.lineNumber),
+                        ...enhancedDiff.removedLines.map(line => line.lineNumber)
+                    ]);
 
                     // FOLLOW-UP mode: run follow-up early when there is prior AI feedback
                     if (mode === 'followup' && enableFollowUpReview) {
                         const prevThreads = previousAiThreadsByFile.get(fileToReview) || [];
                         if (prevThreads.length > 0) {
-                            console.info(`FOLLOW-UP: Running follow-up review for ${fileToReview} (prior AI threads: ${prevThreads.length})`);
-                            // Build structured thread input for the model
-                            const priorThreadsStructured = prevThreads.map((t: any) => {
-                                const startLine = t?.threadContext?.rightFileStart?.line ?? t?.threadContext?.leftFileStart?.line;
-                                const endLine = t?.threadContext?.rightFileEnd?.line ?? t?.threadContext?.leftFileEnd?.line;
-                                const comments = Array.isArray(t?.comments) ? t.comments.filter((c: any) => !!c?.content).map((c: any) => String(c.content)) : [];
-                                return {
-                                    threadId: t.id,
-                                    startLine: typeof startLine === 'number' ? startLine : undefined,
-                                    endLine: typeof endLine === 'number' ? endLine : undefined,
-                                    comments
-                                };
+                            const eligibleThreads = prevThreads.filter((thread: any) => {
+                                if (typeof thread?.id !== 'number') {
+                                    return false;
+                                }
+
+                                // Only active threads are eligible for automated follow-up resolution.
+                                if (typeof thread?.status === 'number' && thread.status !== 1) {
+                                    return false;
+                                }
+
+                                const startLine = thread?.threadContext?.rightFileStart?.line ?? thread?.threadContext?.leftFileStart?.line;
+                                const rawEndLine = thread?.threadContext?.rightFileEnd?.line ?? thread?.threadContext?.leftFileEnd?.line;
+                                if (typeof startLine !== 'number' || typeof rawEndLine !== 'number') {
+                                    return false;
+                                }
+
+                                // rightFileEnd can be exclusive in some payloads. Check both.
+                                const endLineCandidates = [rawEndLine, rawEndLine - 1]
+                                    .filter((line, index, arr) => Number.isFinite(line) && arr.indexOf(line) === index);
+                                return endLineCandidates.some((endLine) =>
+                                    hasChangedLineInRange(startLine, endLine, changedLineNumbers, 2)
+                                );
                             });
 
-                            const followUp = await this._chatCompletion.PerformFollowUpReview(priorThreadsStructured, numberedDiffText, fileToReview);
-                            promptTokensTotal += followUp.promptTokens;
-                            completionTokensTotal += followUp.completionTokens;
+                            if (eligibleThreads.length > 0) {
+                                console.info(`FOLLOW-UP: Running follow-up review for ${fileToReview} (eligible threads: ${eligibleThreads.length}/${prevThreads.length})`);
+                                // Build structured thread input for the model
+                                const priorThreadsStructured = eligibleThreads.map((t: any) => {
+                                    const startLine = t?.threadContext?.rightFileStart?.line ?? t?.threadContext?.leftFileStart?.line;
+                                    const endLine = t?.threadContext?.rightFileEnd?.line ?? t?.threadContext?.leftFileEnd?.line;
+                                    const comments = Array.isArray(t?.comments) ? t.comments.filter((c: any) => !!c?.content).map((c: any) => String(c.content)) : [];
+                                    return {
+                                        threadId: t.id,
+                                        startLine: typeof startLine === 'number' ? startLine : undefined,
+                                        endLine: typeof endLine === 'number' ? endLine : undefined,
+                                        comments
+                                    };
+                                });
 
-                            // For acknowledged/resolved threads, post acknowledgement and resolve
-                            for (const ack of followUp.acknowledgements) {
-                                const thread = prevThreads.find((t: any) => t.id === ack.threadId);
-                                if (!thread) continue;
-                                const parentId = Array.isArray(thread?.comments) && thread.comments.length > 0
-                                    ? thread.comments[thread.comments.length - 1].id
-                                    : undefined;
-                                console.info(`FOLLOW-UP: Acknowledging and resolving thread ${ack.threadId}`);
-                                if (ack.message && ack.message.trim().length > 0) {
-                                    await this._pullRequest.ReplyToThread(ack.threadId, ack.message, parentId);
+                                const followUp = await this._chatCompletion.PerformFollowUpReview(priorThreadsStructured, numberedDiffText, fileToReview);
+                                promptTokensTotal += followUp.promptTokens;
+                                completionTokensTotal += followUp.completionTokens;
+
+                                const allowedThreadIds = new Set<number>(eligibleThreads.map((thread: any) => thread.id));
+                                const acknowledgements = followUp.acknowledgements.filter(ack => allowedThreadIds.has(ack.threadId));
+                                const resolvedThreadIds = followUp.resolvedThreadIds.filter(threadId => allowedThreadIds.has(threadId));
+
+                                // For acknowledged/resolved threads, post acknowledgement and resolve
+                                for (const ack of acknowledgements) {
+                                    const thread = eligibleThreads.find((t: any) => t.id === ack.threadId);
+                                    if (!thread) continue;
+                                    const parentId = Array.isArray(thread?.comments) && thread.comments.length > 0
+                                        ? thread.comments[thread.comments.length - 1].id
+                                        : undefined;
+                                    console.info(`FOLLOW-UP: Acknowledging and resolving thread ${ack.threadId}`);
+                                    if (ack.message && ack.message.trim().length > 0) {
+                                        await this._pullRequest.ReplyToThread(ack.threadId, ack.message, parentId);
+                                    }
+                                    await this._pullRequest.ResolveThread(ack.threadId, 2);
                                 }
-                                await this._pullRequest.ResolveThread(ack.threadId, 2);
-                            }
 
-                            // Resolve any additional threads flagged as resolved (without acknowledgement text)
-                            const ackedThreadIds = new Set(followUp.acknowledgements.map(a => a.threadId));
-                            for (const resolvedId of followUp.resolvedThreadIds) {
-                                if (ackedThreadIds.has(resolvedId)) continue;
-                                console.info(`FOLLOW-UP: Resolving thread ${resolvedId} (no acknowledgement message).`);
-                                await this._pullRequest.ResolveThread(resolvedId, 2);
-                            }
+                                // Resolve any additional threads flagged as resolved (without acknowledgement text)
+                                const ackedThreadIds = new Set(acknowledgements.map(a => a.threadId));
+                                for (const resolvedId of resolvedThreadIds) {
+                                    if (ackedThreadIds.has(resolvedId)) continue;
+                                    console.info(`FOLLOW-UP: Resolving thread ${resolvedId} (no acknowledgement message).`);
+                                    await this._pullRequest.ResolveThread(resolvedId, 2);
+                                }
 
-                            // Do NOT reply to unresolved threads; leave them as-is
+                                // Do NOT reply to unresolved threads; leave them as-is
 
-                            // Add any new comments as fresh PR comments (not replies to old threads)
-                            if (followUp.newComments && followUp.newComments.length > 0) {
-                                for (const nc of followUp.newComments) {
-                                    if (nc.startLine > 0 && nc.endLine > 0 && nc.comment && nc.comment.indexOf('NO_COMMENT') < 0) {
-                                        console.info(`FOLLOW-UP: Adding new comment for ${fileToReview} lines ${nc.startLine}-${nc.endLine}`);
-                                        await this._pullRequest.AddComment(fileToReview, nc.comment, nc.startLine, nc.endLine);
+                                // Add any new comments as fresh PR comments (not replies to old threads)
+                                if (followUp.newComments && followUp.newComments.length > 0) {
+                                    for (const nc of followUp.newComments) {
+                                        if (nc.startLine > 0 && nc.endLine > 0 && nc.comment && nc.comment.indexOf('NO_COMMENT') < 0) {
+                                            console.info(`FOLLOW-UP: Adding new comment for ${fileToReview} lines ${nc.startLine}-${nc.endLine}`);
+                                            await this._pullRequest.AddComment(fileToReview, nc.comment, nc.startLine, nc.endLine);
+                                        }
                                     }
                                 }
+
+                                // Skip normal line-by-line for files where follow-up processing ran.
+                                continue;
                             }
 
-                            // Skip normal line-by-line to save tokens in follow-up mode for files with prior feedback
-                            continue;
+                            console.info(`FOLLOW-UP: ${fileToReview} has prior AI threads (${prevThreads.length}), but none touch changed lines. Keeping existing threads unchanged.`);
                         } else {
-                            console.info(`FOLLOW-UP: No prior AI threads for ${fileToReview}; skipping line-by-line to save tokens.`);
-                            continue;
+                            console.info(`FOLLOW-UP: No prior AI threads for ${fileToReview}; running normal line-by-line review.`);
                         }
                     }
 
@@ -461,6 +523,7 @@ export class Main {
             console.info(`🤖 Model Used              : ${modelUsed}`);
             console.info(`🤖 Model Temperature       : ${modelTemperature}`);
             console.info(`🤖 Model Top_p             : ${modelTop_p}`);
+            console.info(`🤖 Model Reasoning Effort  : ${modelReasoningEffort ?? 'default'}`);
 
 
             // Log cost analysis details

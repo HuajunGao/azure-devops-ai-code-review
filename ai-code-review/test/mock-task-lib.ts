@@ -62,6 +62,7 @@ originalModule.getInput = function (name: string, required?: boolean) {
         overwriteComments: process.env['OVERWRITE_COMMENTS'] || '',
         modelTop_p: process.env['MODEL_TOP_P'] || '1.0',
         modelTemperature: process.env['MODEL_TEMPERATURE'] || '1.0',
+        modelReasoningEffort: process.env['MODEL_REASONING_EFFORT'] || 'NONE',
         lowestPriorityToReview: process.env['LOWEST_PRIORITY_TO_REVIEW'] || 'HIGH',
         reviewBugs: 'true',
         reviewPerformance: 'true',

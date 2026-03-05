@@ -4,6 +4,7 @@ import { AzureOpenAI } from 'openai';
 
 // Type alias for file priority levels
 type FilePriority = 'HIGH' | 'MEDIUM' | 'LOW';
+type ReasoningEffort = 'low' | 'medium' | 'high';
 
 // Interface for file priority information
 interface FilePriorityInfo {
@@ -19,6 +20,7 @@ export class ChatCompletion {
     private readonly diffFormatDescription: string = ''; // Shared description of the numbered diff format
     modelTemperature: number = 1.0; // Model Temperature
     modelTop_p: number = 1.0; // Model Top_p
+    private readonly modelReasoningEffort?: ReasoningEffort;
 
     constructor(
         private readonly _openAi: AzureOpenAI, // OpenAI instance for generating text
@@ -29,11 +31,13 @@ export class ChatCompletion {
         private readonly _maxTokens: number = 16384, // Maximum tokens allowed for a request
         modelTop_p: number = 1.0, // Model Top_p
         modelTemperature: number = 1.0, // Model Temperature
+        modelReasoningEffort?: ReasoningEffort, // Optional reasoning effort for supported models
         numberOfFilesToReview: number = 1 // Number of files in the pull request to review
     ) {
         // Constructing the LLM params
         this.modelTop_p = modelTop_p;
         this.modelTemperature = modelTemperature;
+        this.modelReasoningEffort = modelReasoningEffort;
 
         // Shared description of the enhanced numbered diff format
         this.diffFormatDescription = `The diff input is formatted with precise line numbers from the new file version:
@@ -165,6 +169,21 @@ export class ChatCompletion {
         return tokens.length > tokenLimit; // Check if token count exceeds limit
     }
 
+    private async createChatCompletion(messages: { role: 'system' | 'user'; content: string }[]) {
+        const request: any = {
+            messages,
+            temperature: this.modelTemperature,
+            top_p: this.modelTop_p,
+            model: ''
+        };
+
+        if (this.modelReasoningEffort) {
+            request.reasoning_effort = this.modelReasoningEffort;
+        }
+
+        return this._openAi.chat.completions.create(request);
+    }
+
     public async GenerateSummary(diff: string, fileName: string): Promise<{ summary: string, promptTokens: number, completionTokens: number }> {
         // Check token limits before processing
         if (this.doesMessageExceedTokenLimit(diff + this.summarySystemPrompt, this._maxTokens)) {
@@ -172,21 +191,16 @@ export class ChatCompletion {
             return { summary: '', promptTokens: 0, completionTokens: 0 };
         }
 
-        const summaryResponse = await this._openAi.chat.completions.create({
-            messages: [
-                {
-                    role: 'system',
-                    content: this.summarySystemPrompt
-                },
-                {
-                    role: 'user',
-                    content: diff
-                }
-            ],
-            temperature: this.modelTemperature,
-            top_p: this.modelTop_p,
-            model: ''
-        });
+        const summaryResponse = await this.createChatCompletion([
+            {
+                role: 'system',
+                content: this.summarySystemPrompt
+            },
+            {
+                role: 'user',
+                content: diff
+            }
+        ]);
 
         const tokenUsage = summaryResponse.usage;
         console.info(`Summary generation usage: ${JSON.stringify(tokenUsage)}`);
@@ -227,15 +241,10 @@ export class ChatCompletion {
             return { summary: '', promptTokens: 0, completionTokens: 0 };
         }
 
-        const response = await this._openAi.chat.completions.create({
-            messages: [
-                { role: 'system', content: incrementalSystemPrompt },
-                { role: 'user', content: userContent }
-            ],
-            temperature: this.modelTemperature,
-            top_p: this.modelTop_p,
-            model: ''
-        });
+        const response = await this.createChatCompletion([
+            { role: 'system', content: incrementalSystemPrompt },
+            { role: 'user', content: userContent }
+        ]);
 
         const tokenUsage = response.usage;
         console.info(`Incremental summary usage: ${JSON.stringify(tokenUsage)}`);
@@ -254,21 +263,16 @@ export class ChatCompletion {
             return { comments: [], promptTokens: 0, completionTokens: 0 };
         }
 
-        const reviewResponse = await this._openAi.chat.completions.create({
-            messages: [
-                {
-                    role: 'system',
-                    content: this.lineReviewSystemPrompt
-                },
-                {
-                    role: 'user',
-                    content: diff
-                }
-            ],
-            temperature: this.modelTemperature,
-            top_p: this.modelTop_p,
-            model: ''
-        });
+        const reviewResponse = await this.createChatCompletion([
+            {
+                role: 'system',
+                content: this.lineReviewSystemPrompt
+            },
+            {
+                role: 'user',
+                content: diff
+            }
+        ]);
 
         const tokenUsage = reviewResponse.usage;
         console.info(`Line-by-line review usage: ${JSON.stringify(tokenUsage)}`);
@@ -595,15 +599,10 @@ export class ChatCompletion {
             return { acknowledgements: [], resolvedThreadIds: [], unresolvedThreadIds: [], newComments: [], promptTokens: 0, completionTokens: 0 };
         }
 
-        const response = await this._openAi.chat.completions.create({
-            messages: [
-                { role: 'system', content: followUpSystemPrompt },
-                { role: 'user', content: userContent }
-            ],
-            temperature: this.modelTemperature,
-            top_p: this.modelTop_p,
-            model: ''
-        });
+        const response = await this.createChatCompletion([
+            { role: 'system', content: followUpSystemPrompt },
+            { role: 'user', content: userContent }
+        ]);
 
         const tokenUsage = response.usage;
         const content = response.choices[0].message.content ?? '';
@@ -645,4 +644,3 @@ export class ChatCompletion {
         };
     }
 }
-
