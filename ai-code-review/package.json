@@ -16,7 +16,8 @@
     "build": "tsc --build tsconfig.json",
     "clean": "rimraf dist",
     "scenario:demo": "node test/real-scenario.mjs --base test/scenarios/demo/base.ts --issue test/scenarios/demo/issue.ts --fix test/scenarios/demo/fix.ts --file demo.ts",
-    "scenario": "node test/real-scenario.mjs"
+    "scenario": "node test/real-scenario.mjs",
+    "test:metadata": "vitest test/metadata.test.ts"
   },
   "keywords": [],
   "author": "Scalene",
