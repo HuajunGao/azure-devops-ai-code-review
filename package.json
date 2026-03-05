@@ -1,0 +1,35 @@
+{
+  "name": "azure-devops-ai-code-review",
+  "version": "4.0.4",
+  "description": "AI code review extension for Azure DevOps using Azure OpenAI services",
+  "main": "main.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "bump:patch": "node scripts/bump-version.js patch",
+    "bump:minor": "node scripts/bump-version.js minor",
+    "bump:major": "node scripts/bump-version.js major",
+    "update-version": "node scripts/update-version.js",
+    "prebuild": "node scripts/update-version.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/your-org/azure-devops-ai-code-review.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/your-org/azure-devops-ai-code-review/issues"
+  },
+  "homepage": "https://github.com/your-org/azure-devops-ai-code-review#readme",
+  "dependencies": {
+    "azure-devops-extension-sdk": "^4.0.2",
+    "azure-pipelines-task-lib": "^5.2.0",
+    "gpt-tokenizer": "^2.9.0",
+    "openai": "^4.95.1",
+    "vss-web-extension-sdk": "^5.141.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

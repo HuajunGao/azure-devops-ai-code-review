@@ -1,0 +1,599 @@
+import tl = require('azure-pipelines-task-lib/task');
+import { AzureOpenAI } from 'openai';
+import { ChatCompletion } from './chatCompletion';
+import { Repository } from './repository';
+import { PullRequest } from './pullrequest';
+import { getBuildServiceName } from './utils/devops';
+import "@azure/openai/types";
+
+export class Main {
+    private static _chatCompletion: ChatCompletion;
+    private static _repository: Repository;
+    private static _pullRequest: PullRequest;
+
+    public static async Main(): Promise<void> {
+        // Check if the pipeline was triggered by a Pull Request
+        if (tl.getVariable('Build.Reason') !== 'PullRequest') {
+            tl.setResult(tl.TaskResult.Skipped, "This task must only be used when triggered by a Pull Request.");
+            return; // Exit if not triggered by Pull Request
+        }
+
+        // Ensure that the OAuth token access is allowed
+        if (!tl.getVariable('System.AccessToken')) {
+            tl.setResult(tl.TaskResult.Failed, "'Allow Scripts to Access OAuth Token' must be enabled. See https://learn.microsoft.com/en-us/azure/devops/pipelines/build/options?view=azure-devops#allow-scripts-to-access-the-oauth-token for more information");
+            return; // Exit if OAuth token is not available
+        }
+
+        // Retrieve necessary inputs for Azure OpenAI configuration
+        const extensionVersion = '4.0.4';
+        const endpointUrl = tl.getInput('azureOpenAiDeploymentEndpointUrl', true)!;
+        const apiKey = tl.getInput('azureOpenAiApiKey', true)!;
+        const apiVersion = tl.getInput('azureOpenAiApiVersion', true)!;
+        const fileExtensions = tl.getInput('fileExtensions', false);
+        const filesToExclude = tl.getInput('fileExcludes', false);
+        const foldersToExclude = tl.getInput('folderExcludes', false);
+        const additionalPrompts = tl.getInput('additionalPrompts', false)?.split(','); // Split additional prompts by comma
+        const promptTokensPricePerMillionTokens = parseFloat(tl.getInput('promptTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for prompts
+        const completionTokensPricePerMillionTokens = parseFloat(tl.getInput('completionTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for completions
+        const maxTokens = parseInt(tl.getInput('maxTokens', false) ?? '16384'); // Maximum tokens
+        // Determine if line-by-line review input was provided; default to true when not set
+        const _enableInput = tl.getInput('enableLineByLineReview', false);
+        const enableLineByLineReview: boolean = _enableInput !== undefined
+            ? tl.getBoolInput('enableLineByLineReview', false)
+            : true;
+        // Determine if follow-up review input was provided; default to true when not set
+        const _enableFollowUpInput = tl.getInput('enableFollowUpReview', false);
+        const enableFollowUpReview: boolean = _enableFollowUpInput !== undefined
+            ? tl.getBoolInput('enableFollowUpReview', false)
+            : true;
+        const addCostToComments = tl.getBoolInput('addCostToComments', false); // Option to include cost in comments
+        const overwriteComments = tl.getInput('overwriteComments', false)!;
+        const modelTop_p = parseFloat(tl.getInput('modelTop_p', false) ?? '1.0'); // Model Top_p
+        const modelTemperature = parseFloat(tl.getInput('modelTemperature', false) ?? '1.0'); // Model Temperature
+        const modelReasoningEffortInput = (tl.getInput('modelReasoningEffort', false) ?? '').trim().toUpperCase();
+        let modelReasoningEffort: 'low' | 'medium' | 'high' | undefined;
+        if (modelReasoningEffortInput && modelReasoningEffortInput !== 'NONE') {
+            if (modelReasoningEffortInput === 'LOW' || modelReasoningEffortInput === 'MEDIUM' || modelReasoningEffortInput === 'HIGH') {
+                modelReasoningEffort = modelReasoningEffortInput.toLowerCase() as 'low' | 'medium' | 'high';
+            } else {
+                console.warn(`Invalid modelReasoningEffort value "${modelReasoningEffortInput}". Ignoring and using model default.`);
+            }
+        }
+        const lowestPriorityToReview = tl.getInput('lowestPriorityToReview', false) || 'HIGH'; // Lowest priority level for line-by-line review
+
+
+        //Pull the Model Name from the URI
+        function getDeploymentName(url: string): string {
+            const regex = /deployments\/([^/]+)/;
+            const match = regex.exec(url);
+            if (match?.[1]) {
+                return match[1];
+            } else {
+                throw new Error("Deployment name not found in the URL");
+            }
+        }
+
+        // Helper function to determine if a file should receive line-by-line review based on priority
+        function shouldReviewFile(filePriority: string, lowestPriority: string): boolean {
+            const priorityLevels = { 'HIGH': 3, 'MEDIUM': 2, 'LOW': 1 };
+            const filePriorityLevel = priorityLevels[filePriority as keyof typeof priorityLevels] || 0;
+            const minPriorityLevel = priorityLevels[lowestPriority as keyof typeof priorityLevels] || 3;
+            return filePriorityLevel >= minPriorityLevel;
+        }
+
+        function hasChangedLineInRange(startLine: number, endLine: number, changedLines: Set<number>, padding: number = 1): boolean {
+            if (changedLines.size === 0) {
+                return false;
+            }
+
+            const normalizedStart = Math.min(startLine, endLine) - padding;
+            const normalizedEnd = Math.max(startLine, endLine) + padding;
+            for (const line of changedLines) {
+                if (line >= normalizedStart && line <= normalizedEnd) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // Initialize Azure OpenAI client
+        const client = new AzureOpenAI({
+            endpoint: endpointUrl,
+            apiKey: apiKey,
+            apiVersion: apiVersion,
+        });
+
+        let modelUsed = "";
+        try {
+            // Keep track of the model used (on reviews and log)
+            modelUsed = getDeploymentName(endpointUrl);
+        } catch (error) {
+            console.warn(`Failed to extract deployment name from URL: ${error}`);
+            modelUsed = "Unknown";
+        }
+
+        console.info("Deployment Name:", modelUsed);
+        console.info(`Model Reasoning Effort: ${modelReasoningEffort ?? 'default'}`);
+
+        // Instantiate Repository and PullRequest objects
+        this._repository = new Repository();
+        this._pullRequest = new PullRequest();
+
+        // Get the list of changed files to review
+        let filesToReview = await this._repository.GetChangedFiles(fileExtensions, filesToExclude, foldersToExclude);
+
+        // Determine iteration mode and gather context for follow-up when applicable
+        let previousAiThreadsByFile = new Map<string, any[]>();
+        let mode: 'first' | 'followup' = 'first';
+        let latestIterationId: number | null = null;
+        let previousIterationId: number | null = null;
+        let changedPaths: Set<string> | null = null;
+        let previousSummaryContent: string | null = null;
+        try {
+            const iterations = await this._pullRequest.getIterations();
+            const count = iterations?.value?.length || 0;
+            console.info(`PR iterations found: ${count}`);
+            if (count >= 2) {
+                const sorted = [...iterations.value].sort((a: any, b: any) => b.id - a.id);
+                latestIterationId = sorted[0].id;
+                previousIterationId = sorted[1].id;
+                mode = 'followup';
+                console.info(`Operating in FOLLOW-UP mode (latest=${latestIterationId}, previous=${previousIterationId})`);
+
+                const iterChanges = await this._pullRequest.getIterationChanges(previousIterationId!, latestIterationId!);
+                const changeEntries = iterChanges?.changeEntries || iterChanges?.value || [];
+                console.info(`Iteration changeEntries received: ${Array.isArray(changeEntries) ? changeEntries.length : 0}`);
+                if (Array.isArray(changeEntries) && changeEntries.length > 0) {
+                    const sample = changeEntries.slice(0, Math.min(5, changeEntries.length)).map((e: any) => ({
+                        changeTrackingId: e?.changeTrackingId,
+                        changeId: e?.changeId,
+                        changeType: e?.changeType,
+                        path: e?.item?.path,
+                    }));
+                    console.info(`Sample changes: ${JSON.stringify(sample)}`);
+                }
+                changedPaths = new Set<string>();
+                for (const entry of changeEntries) {
+                    const path: string | undefined = entry?.item?.path;
+                    const changeType: string | undefined = entry?.changeType;
+                    if (!path || changeType === 'delete') continue;
+                    const normalized = path.startsWith('/') ? path.substring(1) : path;
+                    changedPaths.add(normalized);
+                }
+                console.info(`Changed paths since last iteration: ${changedPaths.size}`);
+
+                if (changedPaths.size > 0) {
+                    const beforeCount = filesToReview.length;
+                    filesToReview = filesToReview.filter(f => changedPaths!.has(f));
+                    console.info(`Incremental filter applied: ${filesToReview.length}/${beforeCount} files to review (changed only).`);
+                }
+
+                // Gather previous AI (Build Service) threads on the previous iteration by file and capture prior summary
+                const threads = await this._pullRequest.GetThreads();
+                const buildServiceName = getBuildServiceName();
+                console.info(`Scanning ${threads?.length ?? 0} PR threads for prior AI comments...`);
+                for (const thread of threads) {
+                    const itCtx = thread?.pullRequestThreadContext?.iterationContext;
+                    const comments = Array.isArray(thread?.comments) ? thread.comments : [];
+                    const hasAi = comments.some((c: any) => c?.author?.displayName === buildServiceName);
+                    if (!hasAi) continue;
+
+                    const filePath = thread?.threadContext?.filePath as string | undefined;
+                    if (filePath && itCtx && itCtx.firstComparingIteration === previousIterationId) {
+                        const normalized = filePath.startsWith('/') ? filePath.substring(1) : filePath;
+                        const list = previousAiThreadsByFile.get(normalized) ?? [];
+                        list.push(thread);
+                        previousAiThreadsByFile.set(normalized, list);
+                    }
+
+                    // Capture a previous AI summary from a general (repo-level) thread if available
+                    if (!filePath && !previousSummaryContent) {
+                        for (let i = comments.length - 1; i >= 0; i--) {
+                            const c = comments[i];
+                            if (c?.author?.displayName === buildServiceName && typeof c?.content === 'string') {
+                                previousSummaryContent = c.content;
+                                console.info(`Captured previous AI summary from a general thread.`);
+                                break;
+                            }
+                        }
+                    }
+                }
+                console.info(`Collected previous AI threads for ${previousAiThreadsByFile.size} files.`);
+            } else {
+                mode = 'first';
+                console.info(`Operating in FIRST-ITERATION mode.`);
+            }
+        } catch (e) {
+            console.warn(`Iteration context discovery failed, defaulting to FIRST-ITERATION mode. Error: ${e}`);
+            mode = 'first';
+        }
+
+        // Early exit if no files to review
+        if (!filesToReview || filesToReview.length === 0) {
+            console.info("No files found to review based on the specified filters.");
+            tl.setResult(tl.TaskResult.Skipped, "No files found to review.");
+            return;
+        }
+
+        // Instantiate ChatCompletion to manage code review interactions
+        this._chatCompletion = new ChatCompletion(
+            client,
+            tl.getBoolInput('reviewBugs', true),
+            tl.getBoolInput('reviewPerformance', true),
+            tl.getBoolInput('reviewBestPractices', true),
+            additionalPrompts,
+            maxTokens,
+            modelTop_p,
+            modelTemperature,
+            modelReasoningEffort,
+            filesToReview.length
+        );
+
+        // Clear existing comments based on mode
+        if (mode === 'first') {
+            if (overwriteComments) {
+                console.info(`overwriteComments is set; deleting existing PR comments before review.`);
+                await this._pullRequest.DeleteComments();
+            }
+        } else {
+            if (overwriteComments) {
+                console.info(`overwriteComments is set but we are in FOLLOW-UP mode; preserving previous comments for context.`);
+            }
+        }
+
+        // Set progress for the task
+        tl.setProgress(0, 'Performing Code Review');
+
+        // Initialize counters for token usage
+        let promptTokensTotal = 0;
+        let completionTokensTotal = 0;
+        let filesSkippedByPriority = 0;
+
+        // Generate appropriate summary based on mode
+        let summaryResult: { summary: string, promptTokens: number, completionTokens: number } = { summary: '', promptTokens: 0, completionTokens: 0 };
+        if (mode === 'first') {
+            console.info('FIRST-ITERATION: Generating summary for all files using enhanced numbered diff...');
+            let fullNumberedDiff = '';
+            try {
+                for (const fileToReview of filesToReview) {
+                    const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
+                    if (enhancedDiff.numberedDiff && enhancedDiff.numberedDiff.length > 0) {
+                        const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
+                        fullNumberedDiff += `\n\n--- ${fileToReview} ---\n${numberedDiffText}`;
+                        console.info(`Diff collected for ${fileToReview}: +${enhancedDiff.addedLines.length}/-${enhancedDiff.removedLines.length}`);
+                    } else {
+                        console.warn(`No enhanced diff content found for file: ${fileToReview}`);
+                    }
+                }
+                if (!fullNumberedDiff || fullNumberedDiff.trim().length === 0) {
+                    console.info('No diff content found in any files.');
+                    tl.setResult(tl.TaskResult.Skipped, 'No code changes to review.');
+                    return;
+                }
+            } catch (error) {
+                console.error(`Error building full enhanced diff: ${error}`);
+                tl.setResult(tl.TaskResult.Failed, `Failed to retrieve enhanced file diffs: ${error}`);
+                return;
+            }
+            try {
+                summaryResult = await this._chatCompletion.GenerateSummary(fullNumberedDiff, 'Full Enhanced Diff');
+                promptTokensTotal += summaryResult.promptTokens;
+                completionTokensTotal += summaryResult.completionTokens;
+            } catch (error) {
+                console.error(`Error generating summary: ${error}`);
+                tl.setResult(tl.TaskResult.Failed, `Failed to generate code review summary: ${error}`);
+                return;
+            }
+        } else {
+            console.info('FOLLOW-UP: Generating incremental summary for changed files only...');
+            let incrementalNumberedDiff = '';
+            try {
+                for (const fileToReview of filesToReview) {
+                    const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
+                    if (enhancedDiff.numberedDiff && enhancedDiff.numberedDiff.length > 0) {
+                        const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
+                        incrementalNumberedDiff += `\n\n--- ${fileToReview} ---\n${numberedDiffText}`;
+                        console.info(`Incremental diff collected for ${fileToReview}: +${enhancedDiff.addedLines.length}/-${enhancedDiff.removedLines.length}`);
+                    }
+                }
+                if (!incrementalNumberedDiff || incrementalNumberedDiff.trim().length === 0) {
+                    console.info('No changes detected since last iteration. Skipping review.');
+                    tl.setResult(tl.TaskResult.Skipped, 'No incremental changes to review.');
+                    return;
+                }
+            } catch (error) {
+                console.error(`Error building incremental enhanced diff: ${error}`);
+                tl.setResult(tl.TaskResult.Failed, `Failed to retrieve incremental diffs: ${error}`);
+                return;
+            }
+            try {
+                summaryResult = await this._chatCompletion.GenerateIncrementalSummary(incrementalNumberedDiff, previousSummaryContent, 'Incremental Changes');
+                promptTokensTotal += summaryResult.promptTokens;
+                completionTokensTotal += summaryResult.completionTokens;
+            } catch (error) {
+                console.error(`Error generating incremental summary: ${error}`);
+                tl.setResult(tl.TaskResult.Failed, `Failed to generate incremental summary: ${error}`);
+                return;
+            }
+        }
+
+        // If the enableLineByLineReview option is enabled, do line-by-line reviews
+    if (enableLineByLineReview) {
+            // For multiple files, use priority-based filtering
+            let priorityMap = new Map<string, string>();
+            if (filesToReview.length > 1) {
+                console.info('Extracting file priorities from summary for smart filtering...');
+                const filePriorities = this._chatCompletion.extractFilePriorities(summaryResult.summary);
+                filePriorities.forEach(fp => priorityMap.set(fp.fileName, fp.priority));
+                console.info('Generating line-by-line reviews for individual files with enhanced diff analysis...');
+                console.info(`Priority filter: Only reviewing files with priority ${lowestPriorityToReview} and above`);
+            } else {
+                console.info('Single file detected - performing detailed line-by-line review...');
+            }
+
+            for (let index = 0; index < filesToReview.length; index++) {
+                const fileToReview = filesToReview[index];
+
+                // For multiple files, if it is the first review, check priority. For single file, always review
+                if (mode === 'first' && filesToReview.length > 1) {
+                    const filePriority = priorityMap.get(fileToReview) || 'UNKNOWN';
+                    if (filePriority === 'UNKNOWN' || !shouldReviewFile(filePriority, lowestPriorityToReview)) {
+                        console.info(`Skipping ${fileToReview} - priority ${filePriority} is below threshold ${lowestPriorityToReview}`);
+                        filesSkippedByPriority++;
+                        continue;
+                    }
+                    console.info(`Reviewing ${fileToReview} - priority: ${filePriority}`);
+                } else {
+                    console.info(`Reviewing ${fileToReview} - detailed review`);
+                }
+
+                try {
+                    // Get the enhanced diff with structured line data
+                    const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
+
+                    // Skip files with no meaningful changes
+                    if (!enhancedDiff.diff || enhancedDiff.diff.trim().length === 0) {
+                        console.info(`Skipping ${fileToReview} - no diff content`);
+                        continue;
+                    }
+
+                    // Log enhanced diff insights for debugging
+                    console.info(`Enhanced diff analysis for ${fileToReview}: ${enhancedDiff.addedLines.length} additions, ${enhancedDiff.removedLines.length} deletions`);
+
+                    // Use the numbered diff for better AI analysis
+                    const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
+                    const changedLineNumbers = new Set<number>([
+                        ...enhancedDiff.addedLines.map(line => line.lineNumber),
+                        ...enhancedDiff.removedLines.map(line => line.lineNumber)
+                    ]);
+
+                    // FOLLOW-UP mode: run follow-up early when there is prior AI feedback
+                    if (mode === 'followup' && enableFollowUpReview) {
+                        const prevThreads = previousAiThreadsByFile.get(fileToReview) || [];
+                        if (prevThreads.length > 0) {
+                            const eligibleThreads = prevThreads.filter((thread: any) => {
+                                if (typeof thread?.id !== 'number') {
+                                    return false;
+                                }
+
+                                // Only active threads are eligible for automated follow-up resolution.
+                                if (typeof thread?.status === 'number' && thread.status !== 1) {
+                                    return false;
+                                }
+
+                                const startLine = thread?.threadContext?.rightFileStart?.line ?? thread?.threadContext?.leftFileStart?.line;
+                                const rawEndLine = thread?.threadContext?.rightFileEnd?.line ?? thread?.threadContext?.leftFileEnd?.line;
+                                if (typeof startLine !== 'number' || typeof rawEndLine !== 'number') {
+                                    return false;
+                                }
+
+                                // rightFileEnd can be exclusive in some payloads. Check both.
+                                const endLineCandidates = [rawEndLine, rawEndLine - 1]
+                                    .filter((line, index, arr) => Number.isFinite(line) && arr.indexOf(line) === index);
+                                return endLineCandidates.some((endLine) =>
+                                    hasChangedLineInRange(startLine, endLine, changedLineNumbers, 2)
+                                );
+                            });
+
+                            if (eligibleThreads.length > 0) {
+                                console.info(`FOLLOW-UP: Running follow-up review for ${fileToReview} (eligible threads: ${eligibleThreads.length}/${prevThreads.length})`);
+                                // Build structured thread input for the model
+                                const priorThreadsStructured = eligibleThreads.map((t: any) => {
+                                    const startLine = t?.threadContext?.rightFileStart?.line ?? t?.threadContext?.leftFileStart?.line;
+                                    const endLine = t?.threadContext?.rightFileEnd?.line ?? t?.threadContext?.leftFileEnd?.line;
+                                    const comments = Array.isArray(t?.comments) ? t.comments.filter((c: any) => !!c?.content).map((c: any) => String(c.content)) : [];
+                                    return {
+                                        threadId: t.id,
+                                        startLine: typeof startLine === 'number' ? startLine : undefined,
+                                        endLine: typeof endLine === 'number' ? endLine : undefined,
+                                        comments
+                                    };
+                                });
+
+                                const followUp = await this._chatCompletion.PerformFollowUpReview(priorThreadsStructured, numberedDiffText, fileToReview);
+                                promptTokensTotal += followUp.promptTokens;
+                                completionTokensTotal += followUp.completionTokens;
+
+                                const allowedThreadIds = new Set<number>(eligibleThreads.map((thread: any) => thread.id));
+                                const acknowledgements = followUp.acknowledgements.filter(ack => allowedThreadIds.has(ack.threadId));
+                                const resolvedThreadIds = followUp.resolvedThreadIds.filter(threadId => allowedThreadIds.has(threadId));
+
+                                // For acknowledged/resolved threads, post acknowledgement and resolve
+                                for (const ack of acknowledgements) {
+                                    const thread = eligibleThreads.find((t: any) => t.id === ack.threadId);
+                                    if (!thread) continue;
+                                    const parentId = Array.isArray(thread?.comments) && thread.comments.length > 0
+                                        ? thread.comments[thread.comments.length - 1].id
+                                        : undefined;
+                                    console.info(`FOLLOW-UP: Acknowledging and resolving thread ${ack.threadId}`);
+                                    if (ack.message && ack.message.trim().length > 0) {
+                                        await this._pullRequest.ReplyToThread(ack.threadId, ack.message, parentId, {
+                                            model: modelUsed,
+                                            extensionVersion,
+                                            kind: 'followup-reply'
+                                        });
+                                    }
+                                    await this._pullRequest.ResolveThread(ack.threadId, 2);
+                                }
+
+                                // Resolve any additional threads flagged as resolved (without acknowledgement text)
+                                const ackedThreadIds = new Set(acknowledgements.map(a => a.threadId));
+                                for (const resolvedId of resolvedThreadIds) {
+                                    if (ackedThreadIds.has(resolvedId)) continue;
+                                    console.info(`FOLLOW-UP: Resolving thread ${resolvedId} (no acknowledgement message).`);
+                                    await this._pullRequest.ResolveThread(resolvedId, 2);
+                                }
+
+                                // Do NOT reply to unresolved threads; leave them as-is
+
+                                // Add any new comments as fresh PR comments (not replies to old threads)
+                                if (followUp.newComments && followUp.newComments.length > 0) {
+                                    for (const nc of followUp.newComments) {
+                                        if (nc.startLine > 0 && nc.endLine > 0 && nc.comment && nc.comment.indexOf('NO_COMMENT') < 0) {
+                                            console.info(`FOLLOW-UP: Adding new comment for ${fileToReview} lines ${nc.startLine}-${nc.endLine}`);
+                                            await this._pullRequest.AddComment(fileToReview, nc.comment, nc.startLine, nc.endLine, {
+                                                model: modelUsed,
+                                                extensionVersion,
+                                                kind: 'followup-new'
+                                            });
+                                        }
+                                    }
+                                }
+
+                                // Skip normal line-by-line for files where follow-up processing ran.
+                                continue;
+                            }
+
+                            console.info(`FOLLOW-UP: ${fileToReview} has prior AI threads (${prevThreads.length}), but none touch changed lines. Keeping existing threads unchanged.`);
+                        } else {
+                            console.info(`FOLLOW-UP: No prior AI threads for ${fileToReview}; running normal line-by-line review.`);
+                        }
+                    }
+
+                    // FIRST-ITERATION or follow-up without follow-up enabled: run normal line-by-line
+                    console.info(`Processing line-by-line review for file: ${fileToReview}`);
+                    const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(
+                        numberedDiffText,
+                        fileToReview
+                    );
+                    promptTokensTotal += lineReviewResult.promptTokens;
+                    completionTokensTotal += lineReviewResult.completionTokens;
+
+                    // Add line-specific comments with enhanced diff validation
+                    if (lineReviewResult.comments && lineReviewResult.comments.length > 0) {
+                        // Prepare changed line data for validation
+                        const allChangedLines = [...enhancedDiff.addedLines, ...enhancedDiff.removedLines]
+                            .map(line => line.lineNumber)
+                            .sort((a, b) => a - b);
+
+                        if (allChangedLines.length === 0) {
+                            console.warn(`No changed lines found for ${fileToReview}, skipping line comments`);
+                            continue;
+                        }
+
+                        for (const lineComment of lineReviewResult.comments) {
+                            if (lineComment.comment && lineComment.comment.indexOf('NO_COMMENT') < 0) {
+                                // Enhanced validation using actual diff data
+                                if (lineComment.startLine > 0 && lineComment.endLine > 0) {
+                                    let validStartLine = lineComment.startLine;
+                                    let validEndLine = lineComment.endLine;
+
+                                    console.info(`Adding comment for ${lineComment.fileName} from line ${validStartLine} to ${validEndLine}`);
+                                    await this._pullRequest.AddComment(lineComment.fileName, lineComment.comment, validStartLine, validEndLine, {
+                                        model: modelUsed,
+                                        extensionVersion,
+                                        kind: 'line'
+                                    });
+                                } else {
+                                    console.warn(`Skipping comment for ${lineComment.fileName} - invalid line numbers: startLine ${lineComment.startLine}, endLine ${lineComment.endLine}`);
+                                }
+                            }
+                        }
+                        console.info(`Completed line review for ${fileToReview} - Added ${lineReviewResult.comments.length} line comments`);
+                    } else {
+                        console.info(`No line comments generated for ${fileToReview}`);
+                    }
+
+                } catch (error) {
+                    console.error(`Error processing line-by-line review for ${fileToReview}: ${error}`);
+                    // Skip this file and continue with the next one
+                }
+
+                // Update progress percentage based on reviewed files
+                tl.setProgress(((index + 1) / filesToReview.length) * 100, 'Performing Code Review');
+            }
+        }
+
+        // If token pricing is specified, compute and log cost details
+        if (promptTokensPricePerMillionTokens !== 0 || completionTokensPricePerMillionTokens !== 0) {
+            const promptTokensCost = promptTokensTotal * (promptTokensPricePerMillionTokens / 1000000);
+            const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
+            const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
+
+            // Add ModelName
+            console.info(`🤖 Model Used              : ${modelUsed}`);
+            console.info(`🤖 Model Temperature       : ${modelTemperature}`);
+            console.info(`🤖 Model Top_p             : ${modelTop_p}`);
+            console.info(`🤖 Model Reasoning Effort  : ${modelReasoningEffort ?? 'default'}`);
+
+
+            // Log cost analysis details
+            console.info(`--- Cost Analysis ---`);
+            console.info(`🪙 Total Prompt Tokens     : ${promptTokensTotal}`);
+            console.info(`🪙 Total Completion Tokens : ${completionTokensTotal}`);
+            console.info(`💵 Input Tokens Cost       : ${promptTokensCost.toFixed(6)} $`);
+            console.info(`💵 Output Tokens Cost      : ${completionTokensCost.toFixed(6)} $`);
+            console.info(`💰 Total Cost              : ${totalCostString} $`);
+        }
+
+        // Prepare and add the summary comment
+        let comment = summaryResult.summary;
+        
+        // For single files, we don't need to show the smart review summary
+        if (enableLineByLineReview && filesToReview.length > 1) {
+            const totalFiles = filesToReview.length;
+            const reviewedFiles = totalFiles - filesSkippedByPriority;
+            const tokenSavings = Math.round((filesSkippedByPriority / totalFiles) * 100);
+            
+            comment += `\n\n## 🎯 Smart Review Summary\n`;
+            comment += `📊 **Total files changed:** ${totalFiles}\n`;
+            comment += `✅ **Files reviewed** (${lowestPriorityToReview}+ priority): ${reviewedFiles}\n`;
+            comment += `⏭️ **Files skipped** by priority: ${filesSkippedByPriority}\n`;
+            comment += `💡 **Token savings:** ~${tokenSavings}% reduction in line-by-line review tokens`;
+        }
+        
+        if (addCostToComments) {
+            // Calculate cost for tokens and add to the comment
+            const promptTokensCost = promptTokensTotal * (promptTokensPricePerMillionTokens / 1000000);
+            const completionTokensCost = completionTokensTotal * (completionTokensPricePerMillionTokens / 1000000);
+            const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
+            comment += `\n\n💰 _It cost $${totalCostString} to create this review_`;
+            comment += `\n💵 Input Tokens: ${promptTokensTotal} (${promptTokensCost.toFixed(6)} $)`;
+            comment += `\n💵 Output Tokens: ${completionTokensTotal} (${completionTokensCost.toFixed(6)} $)`;
+            comment += `\n🤖 _Model used: ${modelUsed}_`;
+            comment += `\n✅ _Extension version: ${extensionVersion}_`;
+        }
+
+        // Add comment for the full diff review
+        if (summaryResult.summary && summaryResult.summary.indexOf('NO_COMMENT') < 0) {
+            console.info(`Completed summary review for ${filesToReview.length} files`);
+            await this._pullRequest.AddComment("", comment, 1, 1, {
+                model: modelUsed,
+                extensionVersion,
+                kind: 'summary'
+            }); // Add full diff summary comment
+        } else {
+            console.info(`No comments for full diff summary`);
+        }
+
+        // Set the final result of the task as successful
+        tl.setResult(tl.TaskResult.Succeeded, "Pull Request reviewed.");
+    }
+}
+
+Main.Main().catch((error) => {
+    const message = error instanceof Error ? (error.stack || error.message) : String(error);
+    console.error(`Unhandled error during AI code review task execution: ${message}`);
+    tl.setResult(tl.TaskResult.Failed, `Unhandled error during AI code review task execution: ${message}`);
+});

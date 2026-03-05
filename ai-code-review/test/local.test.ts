@@ -1,0 +1,125 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TestRunner } from './test-runner';
+
+// Import the monkey-patch BEFORE any other imports to ensure it takes effect
+import './mock-task-lib';
+
+describe('AI Code Review - Local Tests', () => {
+    beforeEach(() => {
+        // Reset all mocks before each test
+        vi.clearAllMocks();
+    });
+
+    describe('Basic Functionality', () => {
+        it('should run basic review with mocked APIs', async () => {
+            const runner = new TestRunner();
+
+            const result = await runner.runPreset('basic');
+
+            expect(result.success).toBe(true);
+            expect(result.error).toBeUndefined();
+            expect(result.logs).toContain('AI Code Review completed successfully');
+        }, 30000);
+
+        it('should handle first-time PR review', async () => {
+            const runner = new TestRunner();
+
+            const result = await runner.runPreset('first-review');
+
+            expect(result.success).toBe(true);
+            expect(result.mode).toBe('first');
+            expect(result.summaryPosted).toBe(true);
+        }, 30000);
+
+        it('should handle follow-up review', async () => {
+            const runner = new TestRunner();
+
+            const result = await runner.runPreset('follow-up');
+
+            expect(result.success).toBe(true);
+            expect(result.mode).toBe('followup');
+            expect(result.threadsProcessed).toBeGreaterThan(0);
+        }, 30000);
+    });
+
+    describe('Error Handling', () => {
+        it('should fail gracefully when OAuth token is missing', async () => {
+            const runner = new TestRunner();
+
+            const result = await runner.runWithConfig({
+                useRealADO: true,
+                envOverrides: {
+                    AZURE_DEVOPS_PAT: undefined
+                }
+            });
+
+            expect(result.success).toBe(false);
+            expect(result.error).toContain('OAuth token');
+        });
+
+        it('should handle OpenAI API errors', async () => {
+            const runner = new TestRunner();
+
+            const result = await runner.runWithConfig({
+                mockOpenAIError: true
+            });
+
+            expect(result.success).toBe(false);
+            expect(result.error).toContain('OpenAI');
+        });
+    });
+
+    describe('Configuration Options', () => {
+        it('should respect file extension filters', async () => {
+            const runner = new TestRunner();
+
+            const result = await runner.runWithConfig({
+                fileExtensions: '.ts,.js',
+                expectedFilesReviewed: 2
+            });
+
+            expect(result.filesReviewed).toBe(2);
+        });
+
+        it('should exclude specified files', async () => {
+            const runner = new TestRunner();
+
+            const result = await runner.runWithConfig({
+                fileExcludes: 'test.js,config.ts'
+            });
+
+            expect(result.excludedFiles).toContain('test.js');
+            expect(result.excludedFiles).toContain('config.ts');
+        });
+
+        it('should handle large diffs with chunking', async () => {
+            const runner = new TestRunner();
+
+            const result = await runner.runPreset('large-diff');
+
+            expect(result.chunksProcessed).toBeGreaterThan(1);
+            expect(result.tokenUsage?.total ?? 0).toBeGreaterThan(0);
+        });
+    });
+
+    describe('Integration Tests', () => {
+        it('should work with real OpenAI API when configured', async () => {
+            // Skip if no real API credentials
+            if (!process.env.AZURE_OPENAI_KEY || !process.env.AZURE_OPENAI_ENDPOINT) {
+                console.log('⏭️ Skipping real OpenAI test - no credentials provided');
+                return;
+            }
+
+            const runner = new TestRunner();
+
+            const result = await runner.runWithConfig({
+                useRealOpenAI: true,
+                timeout: 60000 // Longer timeout for real API
+            });
+
+            expect(result.success).toBe(true);
+            expect(result.tokenUsage?.prompt ?? 0).toBeGreaterThan(0);
+            expect(result.tokenUsage?.completion ?? 0).toBeGreaterThan(0);
+        }, 60000);
+    });
+});

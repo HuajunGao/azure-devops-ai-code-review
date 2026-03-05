@@ -1,0 +1,42 @@
+{
+  "name": "azure-devops-ai-code-review",
+  "version": "4.0.4",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "vitest test/local.test.ts",
+    "test:all": "vitest",
+    "test:basic": "vitest test/local.test.ts -t 'should run basic review'",
+    "test:first-review": "vitest test/local.test.ts -t 'should handle first-time PR review'",
+    "test:follow-up": "vitest test/local.test.ts -t 'should handle follow-up review'",
+    "test:large-diff": "vitest test/local.test.ts -t 'should handle large diffs'",
+    "test:real-openai": "vitest test/local.test.ts -t 'should work with real OpenAI API'",
+    "test:errors": "vitest test/local.test.ts -t 'Error Handling'",
+    "test:config": "vitest test/local.test.ts -t 'Configuration Options'",
+    "build": "tsc --build tsconfig.json",
+    "clean": "rimraf dist",
+    "scenario:demo": "node test/real-scenario.mjs --base test/scenarios/demo/base.ts --issue test/scenarios/demo/issue.ts --fix test/scenarios/demo/fix.ts --file demo.ts",
+    "scenario": "node test/real-scenario.mjs",
+    "test:metadata": "vitest test/metadata.test.ts"
+  },
+  "keywords": [],
+  "author": "Community",
+  "license": "MIT",
+  "dependencies": {
+    "@azure/openai": "2.0.0-beta.2",
+    "@dqbd/tiktoken": "1.0.7",
+    "azure-devops-extension-sdk": "4.0.2",
+    "azure-pipelines-task-lib": "4.17.3",
+    "gpt-tokenizer": "2.4.0",
+    "openai": "4.67.1",
+    "simple-git": "^3.27.0"
+  },
+  "devDependencies": {
+    "@types/mocha": "10.0.8",
+    "@types/node": "20.16.10",
+    "@types/q": "1.5.8",
+    "rimraf": "^6.0.1",
+    "sync-request": "6.1.0",
+    "vitest": "^1.0.0"
+  }
+}
