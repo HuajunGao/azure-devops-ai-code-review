@@ -19,7 +19,7 @@ describe('Summary prompt shaping', () => {
         ) as any;
 
         expect(chat.summarySystemPrompt).toContain('keep the narrative summary compact and non-duplicative');
-        expect(chat.summarySystemPrompt).toContain('File Name');
+        expect(chat.summarySystemPrompt).toContain('Populate filePriorities');
         expect(chat.summarySystemPrompt).toContain('"filePriorities"');
     });
 
@@ -40,5 +40,48 @@ describe('Summary prompt shaping', () => {
 
         expect(chat.summarySystemPrompt).toContain('Provide a fuller review summary');
         expect(chat.summarySystemPrompt).not.toContain('keep the narrative summary compact and non-duplicative');
+    });
+
+    it('returns humanSummary separately from filePriorities', async () => {
+        const create = async () => ({
+            choices: [{
+                message: {
+                    content: JSON.stringify({
+                        humanSummary: 'Short summary only.',
+                        filePriorities: [
+                            { fileName: 'src/foo.ts', priority: 'HIGH', notes: 'Critical issue' }
+                        ]
+                    })
+                }
+            }],
+            usage: { prompt_tokens: 10, completion_tokens: 20 }
+        });
+
+        const chat = new ChatCompletion(
+            {
+                chat: {
+                    completions: {
+                        create
+                    }
+                }
+            } as any,
+            true,
+            true,
+            true,
+            [],
+            16384,
+            1.0,
+            1.0,
+            undefined,
+            2,
+            true
+        );
+
+        const result = await chat.GenerateSummary('diff', 'file.ts');
+
+        expect(result.summary).toBe('Short summary only.');
+        expect(result.filePriorities).toEqual([
+            { fileName: 'src/foo.ts', priority: 'HIGH', notes: 'Critical issue' }
+        ]);
     });
 });

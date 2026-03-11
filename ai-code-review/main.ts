@@ -356,7 +356,8 @@ export class Main {
         let filesSkippedByPriority = 0;
 
         // Generate appropriate summary based on mode
-        let summaryResult: { summary: string, promptTokens: number, completionTokens: number } = { summary: '', promptTokens: 0, completionTokens: 0 };
+        let summaryResult: { summary: string, filePriorities: { fileName: string; priority: 'HIGH' | 'MEDIUM' | 'LOW' }[], promptTokens: number, completionTokens: number } =
+            { summary: '', filePriorities: [], promptTokens: 0, completionTokens: 0 };
         if (mode === 'first') {
             console.info('FIRST-ITERATION: Generating summary for all files using enhanced numbered diff...');
             let fullNumberedDiff = '';
@@ -429,7 +430,7 @@ export class Main {
             let priorityMap = new Map<string, string>();
             if (filesToReview.length > 1) {
                 console.info('Extracting file priorities from summary for smart filtering...');
-                const filePriorities = this._chatCompletion.extractFilePriorities(summaryResult.summary);
+                const filePriorities = summaryResult.filePriorities;
                 filePriorities.forEach(fp => priorityMap.set(fp.fileName, fp.priority));
                 console.info('Generating line-by-line reviews for individual files with enhanced diff analysis...');
                 console.info(`Priority filter: Only reviewing files with priority ${lowestPriorityToReview} and above`);

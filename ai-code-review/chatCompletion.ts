@@ -1,6 +1,7 @@
 import tl = require('azure-pipelines-task-lib/task');
 import { encode } from 'gpt-tokenizer';
 import { AzureOpenAI } from 'openai';
+import { z } from 'zod';
 
 // Type alias for file priority levels
 type FilePriority = 'HIGH' | 'MEDIUM' | 'LOW';
@@ -16,6 +17,41 @@ interface ParseErrorPayload {
     error: 'PARSE_ERROR';
     raw?: string;
 }
+
+const filePrioritySchema = z.object({
+    fileName: z.string().min(1),
+    priority: z.enum(['HIGH', 'MEDIUM', 'LOW']),
+    notes: z.string().optional()
+});
+
+const summaryResponseSchema = z.object({
+    humanSummary: z.string().min(1),
+    filePriorities: z.array(filePrioritySchema).default([])
+});
+
+const lineReviewResponseSchema = z.object({
+    comments: z.array(z.object({
+        startLine: z.number().int().positive(),
+        endLine: z.number().int().positive(),
+        comment: z.string().min(1)
+    })).default([])
+});
+
+const followUpResponseSchema = z.object({
+    acknowledgements: z.array(z.object({
+        threadId: z.number().int(),
+        message: z.string()
+    })).default([]),
+    resolvedThreadIds: z.array(z.number().int()).default([]),
+    unresolvedThreadIds: z.array(z.number().int()).default([]),
+    newComments: z.array(z.object({
+        fileName: z.string().optional(),
+        startLine: z.number().int(),
+        endLine: z.number().int(),
+        comment: z.string(),
+        threadId: z.number().int().optional()
+    })).default([])
+});
 
 export class ChatCompletion {
     private readonly systemMessage: string = ''; // Initialize an empty system message
@@ -84,6 +120,13 @@ export class ChatCompletion {
 
         // Summary system prompt with shared diff format description
         this.summarySystemPrompt = `You are a code reviewer. Generate a concise summary of code changes in markdown format.
+        Return JSON only with the following shape:
+        {
+          "humanSummary": "markdown summary to post",
+          "filePriorities": [
+            { "fileName": "src/foo.ts", "priority": "HIGH", "notes": "Critical bug risk" }
+          ]
+        }
         
         ${this.baseReviewCriteria}
         
@@ -91,7 +134,7 @@ export class ChatCompletion {
 
         ${compactSummaryInstructions}
         
-    The response should be in markdown format (never return the literal text NO_COMMENT):
+    The humanSummary field should be markdown (never return the literal text NO_COMMENT):
         - Use bullet points if you have multiple comments
         - Use the code block syntax for larger code snippets but do not wrap the whole response in a code block
         - Use inline code syntax for smaller inline code snippets
@@ -102,7 +145,8 @@ export class ChatCompletion {
         - Potential impact
     - Overall assessment based on the review criteria above
         
-    If there are no issues or risks to call out, still provide a brief neutral summary of what changed (e.g., "No significant issues introduced; minor updates only").`;
+        If there are no issues or risks to call out, still provide a brief neutral summary of what changed (e.g., "No significant issues introduced; minor updates only").
+        The filePriorities array must always be valid JSON. Use an empty array when there are no file priorities to provide.`;
 
         // Line-by-line review system prompt with JSON response format and shared diff description
         this.lineReviewSystemPrompt = `You are a code reviewer. Analyze the provided code diff and generate specific line-by-line comments for CRITICAL ISSUES ONLY.
@@ -152,24 +196,10 @@ export class ChatCompletion {
         
         Review the entire diff first, identify the most critical issues, then provide comments. Group related issues that affect the same logical code block into a single block comment when appropriate.`;
 
-        // If there are multiple files, append specific instructions for tabulated comments
+        // If there are multiple files, append specific instructions for file priority routing
         if (numberOfFilesToReview > 1) {
             this.summarySystemPrompt += `
-        Create table that lists the files, their review priority, and respective comments. For example:
-
-        Summary of changes: ...
-
-        Feedback on files:
-        | File Name | Priority | Comments |
-        | --- | --- | --- |
-        | \`file1.cs\` | HIGH | - Critical security issue found |
-        | \`file2.js\` | MEDIUM | - Performance optimization needed<br>- Logic improvement suggested |
-        | \`file3.py\` | LOW | No significant issues |
-        | \`styles.css\` | LOW | - Minor styling update |
-        | \`workload/gpc-us/keyvault/*\` | HIGH | - Security configuration issues |
-        
-        IMPORTANT: Always wrap file names/paths in backticks (\`) for accurate parsing.
-        You can use wildcard patterns (e.g., \`folder/*\`) when multiple files in the same directory have similar issues.
+        Populate filePriorities for the files that need routing attention. You may use wildcard patterns (for example "folder/*") when multiple files in the same directory have similar issues.
         
         Priority Guidelines:
         - HIGH: Security issues, critical bugs, core logic changes, performance problems, typos in critical code paths
@@ -177,16 +207,6 @@ export class ChatCompletion {
         - LOW: Styling, documentation, minor config changes, test files, formatting
 
         NOTE: Files marked as HIGH priority will be automatically sent for detailed line-by-line review to provide specific, actionable feedback on critical issues.
-
-        At the end of the response, append a JSON code block for deterministic parsing:
-        \`\`\`json
-        {
-          "filePriorities": [
-            { "fileName": "src/foo.ts", "priority": "HIGH", "notes": "Critical bug risk" }
-          ]
-        }
-        \`\`\`
-        The JSON block must be valid JSON.
         `;
         }
     }
@@ -196,7 +216,10 @@ export class ChatCompletion {
         return tokens.length > tokenLimit; // Check if token count exceeds limit
     }
 
-    private async createChatCompletion(messages: { role: 'system' | 'user'; content: string }[]) {
+    private async createChatCompletion(
+        messages: { role: 'system' | 'user'; content: string }[],
+        options?: { jsonMode?: boolean }
+    ) {
         const request: any = {
             messages,
             temperature: this.modelTemperature,
@@ -206,6 +229,10 @@ export class ChatCompletion {
 
         if (this.modelReasoningEffort) {
             request.reasoning_effort = this.modelReasoningEffort;
+        }
+
+        if (options?.jsonMode) {
+            request.response_format = { type: 'json_object' };
         }
 
         return this._openAi.chat.completions.create(request);
@@ -237,11 +264,11 @@ export class ChatCompletion {
         return null;
     }
 
-    public async GenerateSummary(diff: string, fileName: string): Promise<{ summary: string, promptTokens: number, completionTokens: number }> {
+    public async GenerateSummary(diff: string, fileName: string): Promise<{ summary: string, filePriorities: FilePriorityInfo[], promptTokens: number, completionTokens: number }> {
         // Check token limits before processing
         if (this.doesMessageExceedTokenLimit(diff + this.summarySystemPrompt, this._maxTokens)) {
             tl.warning(`Unable to generate summary for ${fileName} as it exceeds token limits.`);
-            return { summary: '', promptTokens: 0, completionTokens: 0 };
+            return { summary: '', filePriorities: [], promptTokens: 0, completionTokens: 0 };
         }
 
         const summaryResponse = await this.createChatCompletion([
@@ -253,13 +280,26 @@ export class ChatCompletion {
                 role: 'user',
                 content: diff
             }
-        ]);
+        ], { jsonMode: true });
 
         const tokenUsage = summaryResponse.usage;
         console.info(`Summary generation usage: ${JSON.stringify(tokenUsage)}`);
+        const content = summaryResponse.choices[0].message.content ?? '';
+        const parsed = this.parseJsonFromContent(content);
+        const validated = summaryResponseSchema.safeParse(parsed);
+        if (!validated.success) {
+            tl.warning(`Summary response failed schema validation for ${fileName}: ${validated.error.message}`);
+            return {
+                summary: content,
+                filePriorities: [],
+                promptTokens: tokenUsage?.prompt_tokens ?? 0,
+                completionTokens: tokenUsage?.completion_tokens ?? 0
+            };
+        }
 
         return {
-            summary: summaryResponse.choices[0].message.content ?? '',
+            summary: validated.data.humanSummary,
+            filePriorities: validated.data.filePriorities,
             promptTokens: tokenUsage?.prompt_tokens ?? 0,
             completionTokens: tokenUsage?.completion_tokens ?? 0
         };
@@ -273,8 +313,14 @@ export class ChatCompletion {
         incrementalDiff: string,
         previousSummary: string | null,
         label: string = 'Changes Since Last Iteration'
-    ): Promise<{ summary: string, promptTokens: number, completionTokens: number }> {
+    ): Promise<{ summary: string, filePriorities: FilePriorityInfo[], promptTokens: number, completionTokens: number }> {
         const incrementalSystemPrompt = `You are a code reviewer providing a FOLLOW-UP summary for incremental changes only.
+        Return JSON only with the following shape:
+        {
+          "humanSummary": "markdown summary to post",
+          "filePriorities": []
+        }
+
         Goal:
         - Summarize only what changed since the previous iteration.
         - If prior issues appear addressed, briefly acknowledge that in the summary.
@@ -296,19 +342,32 @@ export class ChatCompletion {
 
         if (this.doesMessageExceedTokenLimit(userContent + incrementalSystemPrompt, this._maxTokens)) {
             tl.warning(`Unable to generate incremental summary as it exceeds token limits.`);
-            return { summary: '', promptTokens: 0, completionTokens: 0 };
+            return { summary: '', filePriorities: [], promptTokens: 0, completionTokens: 0 };
         }
 
         const response = await this.createChatCompletion([
             { role: 'system', content: incrementalSystemPrompt },
             { role: 'user', content: userContent }
-        ]);
+        ], { jsonMode: true });
 
         const tokenUsage = response.usage;
         console.info(`Incremental summary usage: ${JSON.stringify(tokenUsage)}`);
+        const content = response.choices[0].message.content ?? '';
+        const parsed = this.parseJsonFromContent(content);
+        const validated = summaryResponseSchema.safeParse(parsed);
+        if (!validated.success) {
+            tl.warning(`Incremental summary response failed schema validation: ${validated.error.message}`);
+            return {
+                summary: content,
+                filePriorities: [],
+                promptTokens: tokenUsage?.prompt_tokens ?? 0,
+                completionTokens: tokenUsage?.completion_tokens ?? 0
+            };
+        }
 
         return {
-            summary: response.choices[0].message.content ?? '',
+            summary: validated.data.humanSummary,
+            filePriorities: validated.data.filePriorities,
             promptTokens: tokenUsage?.prompt_tokens ?? 0,
             completionTokens: tokenUsage?.completion_tokens ?? 0
         };
@@ -330,7 +389,7 @@ export class ChatCompletion {
                 role: 'user',
                 content: diff
             }
-        ]);
+        ], { jsonMode: true });
 
         const tokenUsage = reviewResponse.usage;
         console.info(`Line-by-line review usage: ${JSON.stringify(tokenUsage)}`);
@@ -344,15 +403,18 @@ export class ChatCompletion {
             if (jsonResponse && (jsonResponse as ParseErrorPayload).error === 'PARSE_ERROR') {
                 tl.warning(`Model returned PARSE_ERROR for line review (${fileName}): ${(jsonResponse as ParseErrorPayload).raw ?? 'no details'}`);
                 comments = [];
-            } else if (jsonResponse?.comments && Array.isArray(jsonResponse.comments)) {
-                comments = jsonResponse.comments.map((item: any) => ({
+            } else {
+                const validated = lineReviewResponseSchema.safeParse(jsonResponse);
+                if (validated.success) {
+                    comments = validated.data.comments.map((item) => ({
                     fileName,
-                    startLine: parseInt(item.startLine || item.lineNumber), // Support both new and old format
-                    endLine: parseInt(item.endLine || item.lineNumber), // Support both new and old format
+                    startLine: item.startLine,
+                    endLine: item.endLine,
                     comment: item.comment
                 }));
-            } else {
-                comments = [];
+                } else {
+                    comments = [];
+                }
             }
         } catch (jsonError) {
             // Fallback to regex parsing if JSON parsing fails
@@ -686,7 +748,7 @@ export class ChatCompletion {
         const response = await this.createChatCompletion([
             { role: 'system', content: followUpSystemPrompt },
             { role: 'user', content: userContent }
-        ]);
+        ], { jsonMode: true });
 
         const tokenUsage = response.usage;
         const content = response.choices[0].message.content ?? '';
@@ -700,23 +762,22 @@ export class ChatCompletion {
             const parsed = this.parseJsonFromContent(content);
             if (parsed && (parsed as ParseErrorPayload).error === 'PARSE_ERROR') {
                 tl.warning(`Model returned PARSE_ERROR for follow-up (${fileName}): ${(parsed as ParseErrorPayload).raw ?? 'no details'}`);
-            } else if (parsed && Array.isArray(parsed.acknowledgements)) {
-                acknowledgements = parsed.acknowledgements
-                    .filter((a: any) => typeof a?.threadId === 'number' && typeof a?.message === 'string')
-                    .map((a: any) => ({ threadId: a.threadId, message: a.message }));
-                if (Array.isArray(parsed.resolvedThreadIds)) {
-                    resolvedThreadIds = parsed.resolvedThreadIds.filter((id: any) => typeof id === 'number');
-                }
-                if (Array.isArray(parsed.unresolvedThreadIds)) {
-                    unresolvedThreadIds = parsed.unresolvedThreadIds.filter((id: any) => typeof id === 'number');
-                }
-                if (Array.isArray(parsed.newComments)) {
-                    newComments = parsed.newComments
-                    .filter((c: any) => typeof c?.startLine === 'number' && typeof c?.endLine === 'number' && typeof c?.comment === 'string')
-                    .map((c: any) => ({ fileName: c.fileName || fileName, startLine: c.startLine, endLine: c.endLine, comment: c.comment, threadId: typeof c.threadId === 'number' ? c.threadId : undefined }));
-                }
             } else {
-                tl.warning(`Follow-up response for ${fileName} was not valid JSON. Raw content: ${content}`);
+                const validated = followUpResponseSchema.safeParse(parsed);
+                if (validated.success) {
+                    acknowledgements = validated.data.acknowledgements;
+                    resolvedThreadIds = validated.data.resolvedThreadIds;
+                    unresolvedThreadIds = validated.data.unresolvedThreadIds;
+                    newComments = validated.data.newComments.map((c) => ({
+                        fileName: c.fileName || fileName,
+                        startLine: c.startLine,
+                        endLine: c.endLine,
+                        comment: c.comment,
+                        threadId: c.threadId
+                    }));
+                } else {
+                    tl.warning(`Follow-up response for ${fileName} failed schema validation. Raw content: ${content}`);
+                }
             }
         } catch (e) {
             tl.warning(`Failed to parse follow-up JSON for ${fileName}. Raw content: ${content}. Error: ${e}`);
