@@ -632,7 +632,8 @@ export class ChatCompletion {
         - Evaluate the latest diff against each prior AI review thread (with threadId and line range).
         - Decide per thread whether the issue appears resolved or still remains.
         - For threads that appear resolved: produce a short, positive acknowledgement message and mark them as resolved (do not produce replies for unresolved threads).
-        - If there are NEW problems not covered by existing threads, return them as newComments with precise line ranges.
+        - If an existing thread is still relevant but the latest change warrants refined guidance, return that guidance in newComments and include the existing threadId so it can be posted as a reply on the same thread.
+        - If there are genuinely NEW problems not covered by existing threads, return them as newComments with precise line ranges and omit threadId.
 
         ${this.baseReviewCriteria}
 
@@ -644,13 +645,16 @@ export class ChatCompletion {
           "resolvedThreadIds": [123],
           "unresolvedThreadIds": [124, 125],
           "newComments": [
-            { "startLine": 10, "endLine": 12, "comment": "New issue details", "fileName": "${fileName}" }
+            { "threadId": 124, "startLine": 10, "endLine": 12, "comment": "Refined guidance for the same thread", "fileName": "${fileName}" },
+            { "startLine": 20, "endLine": 22, "comment": "New issue details", "fileName": "${fileName}" }
           ]
         }
 
         Rules:
         - Only acknowledge threads that appear fixed. Do not generate replies for unresolved threads.
-        - Do not duplicate prior comments. Only include newComments for genuinely new issues.
+        - Do not duplicate prior comments.
+        - If a comment is a continuation/refinement of an existing unresolved thread, include that threadId in newComments instead of creating a separate issue.
+        - Only omit threadId when the problem is genuinely new and not covered by any previous thread.
         - Keep acknowledgement messages concise (max 1 sentence).
         - If you cannot comply with JSON schema, return: {"error":"PARSE_ERROR","raw":"<reason>"}.
         `;

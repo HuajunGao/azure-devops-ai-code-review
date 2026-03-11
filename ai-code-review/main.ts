@@ -11,6 +11,35 @@ export class Main {
     private static _repository: Repository;
     private static _pullRequest: PullRequest;
 
+    private static async postFollowUpComment(
+        fileToReview: string,
+        eligibleThreads: any[],
+        newComment: { fileName: string; startLine: number; endLine: number; comment: string; threadId?: number },
+        modelUsed: string,
+        extensionVersion: string
+    ): Promise<void> {
+        if (typeof newComment.threadId === 'number') {
+            const thread = eligibleThreads.find((candidate: any) => candidate.id === newComment.threadId);
+            const parentId = Array.isArray(thread?.comments) && thread.comments.length > 0
+                ? thread.comments[thread.comments.length - 1].id
+                : undefined;
+            console.info(`FOLLOW-UP: Replying on existing thread ${newComment.threadId} for ${fileToReview} lines ${newComment.startLine}-${newComment.endLine}`);
+            await this._pullRequest.ReplyToThread(newComment.threadId, newComment.comment, parentId, {
+                model: modelUsed,
+                extensionVersion,
+                kind: 'followup-reply'
+            });
+            return;
+        }
+
+        console.info(`FOLLOW-UP: Adding new comment for ${fileToReview} lines ${newComment.startLine}-${newComment.endLine}`);
+        await this._pullRequest.AddComment(fileToReview, newComment.comment, newComment.startLine, newComment.endLine, {
+            model: modelUsed,
+            extensionVersion,
+            kind: 'followup-new'
+        });
+    }
+
     public static async Main(): Promise<void> {
         // Check if the pipeline was triggered by a Pull Request
         if (tl.getVariable('Build.Reason') !== 'PullRequest') {
@@ -447,16 +476,11 @@ export class Main {
 
                                 // Do NOT reply to unresolved threads; leave them as-is
 
-                                // Add any new comments as fresh PR comments (not replies to old threads)
+                                // Post follow-up comments either as replies on existing threads or as fresh PR comments.
                                 if (followUp.newComments && followUp.newComments.length > 0) {
                                     for (const nc of followUp.newComments) {
                                         if (nc.startLine > 0 && nc.endLine > 0 && nc.comment && nc.comment.indexOf('NO_COMMENT') < 0) {
-                                            console.info(`FOLLOW-UP: Adding new comment for ${fileToReview} lines ${nc.startLine}-${nc.endLine}`);
-                                            await this._pullRequest.AddComment(fileToReview, nc.comment, nc.startLine, nc.endLine, {
-                                                model: modelUsed,
-                                                extensionVersion,
-                                                kind: 'followup-new'
-                                            });
+                                            await this.postFollowUpComment(fileToReview, eligibleThreads, nc, modelUsed, extensionVersion);
                                         }
                                     }
                                 }
