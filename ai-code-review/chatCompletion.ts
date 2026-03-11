@@ -53,6 +53,10 @@ const followUpResponseSchema = z.object({
     })).default([])
 });
 
+const MAX_LINE_COMMENTS_PER_FILE = 2;
+const MAX_FOLLOW_UP_NEW_COMMENTS_PER_FILE = 1;
+const MAX_COMMENT_CHARACTERS = 500;
+
 export class ChatCompletion {
     private readonly systemMessage: string = ''; // Initialize an empty system message
     private readonly baseReviewCriteria: string = ''; // Shared criteria for both summary and line review
@@ -166,12 +170,14 @@ export class ChatCompletion {
         - Code that is working correctly but could be slightly optimized
         
         CRITICAL GUIDELINES FOR COMMENTS:
+        - Return AT MOST 2 comments for the entire file, ordered from highest impact to lowest impact
         - Each comment must be UNIQUE and SPECIFIC to the exact line
         - DO NOT repeat the same type of issue across multiple lines
         - If you identify a pattern (e.g., missing error handling), comment on the MOST CRITICAL instance only
         - Focus on the WORST or MOST IMPACTFUL issue per line
         - Avoid generic comments that could apply to multiple lines
         - Be concise and actionable - each comment should address a distinct problem
+        - Do not turn one underlying problem into multiple comments
         
         ${this.diffFormatDescription}
         
@@ -297,6 +303,15 @@ export class ChatCompletion {
         }
 
         return comments;
+    }
+
+    private trimComment(comment: string, maxLength: number = MAX_COMMENT_CHARACTERS): string {
+        const normalized = comment.replace(/\s+/g, ' ').trim();
+        if (normalized.length <= maxLength) {
+            return normalized;
+        }
+
+        return `${normalized.slice(0, maxLength - 3).trimEnd()}...`;
     }
 
     public async GenerateSummary(diff: string, fileName: string): Promise<{ summary: string, filePriorities: FilePriorityInfo[], promptTokens: number, completionTokens: number }> {
@@ -463,8 +478,13 @@ export class ChatCompletion {
             comments = this.parseLegacyLineComments(responseContent, fileName);
         }
 
-        // Consolidate multiple comments for the same line number
-        const consolidatedComments = this.consolidateLineComments(comments);
+        // Consolidate multiple comments for the same line number and keep only the top few issues.
+        const consolidatedComments = this.consolidateLineComments(comments)
+            .slice(0, MAX_LINE_COMMENTS_PER_FILE)
+            .map((comment) => ({
+                ...comment,
+                comment: this.trimComment(comment.comment)
+            }));
 
         return {
             comments: consolidatedComments,
@@ -481,15 +501,18 @@ export class ChatCompletion {
     private consolidateLineComments(comments: { fileName: string, startLine: number, endLine: number, comment: string }[]): { fileName: string, startLine: number, endLine: number, comment: string }[] {
         if (comments.length === 0) return [];
 
-        // Sort comments by start line number
-        const sortedComments = [...comments].sort((a, b) => a.startLine - b.startLine);
-        
-        // Group comments by their line range (startLine-endLine combination)
+        // Group comments by their line range while preserving the model's original importance ordering.
         const lineRangeCommentsMap = new Map<string, string[]>();
-        sortedComments.forEach(comment => {
+        const firstCommentForRange = new Map<string, { fileName: string, startLine: number, endLine: number }>();
+        comments.forEach(comment => {
             const rangeKey = `${comment.startLine}-${comment.endLine}`;
             if (!lineRangeCommentsMap.has(rangeKey)) {
                 lineRangeCommentsMap.set(rangeKey, []);
+                firstCommentForRange.set(rangeKey, {
+                    fileName: comment.fileName,
+                    startLine: comment.startLine,
+                    endLine: comment.endLine
+                });
             }
             lineRangeCommentsMap.get(rangeKey)!.push(comment.comment);
         });
@@ -498,14 +521,14 @@ export class ChatCompletion {
         const consolidatedComments: { fileName: string, startLine: number, endLine: number, comment: string }[] = [];
         
         lineRangeCommentsMap.forEach((commentsForRange, rangeKey) => {
-            const [startLine, endLine] = rangeKey.split('-').map(Number);
+            const rangeInfo = firstCommentForRange.get(rangeKey)!;
             
             if (commentsForRange.length === 1) {
                 // Single comment - use as is
                 consolidatedComments.push({
-                    fileName: sortedComments[0].fileName,
-                    startLine,
-                    endLine,
+                    fileName: rangeInfo.fileName,
+                    startLine: rangeInfo.startLine,
+                    endLine: rangeInfo.endLine,
                     comment: commentsForRange[0]
                 });
             } else {
@@ -515,9 +538,9 @@ export class ChatCompletion {
                     .join('\n');
                 
                 consolidatedComments.push({
-                    fileName: sortedComments[0].fileName,
-                    startLine,
-                    endLine,
+                    fileName: rangeInfo.fileName,
+                    startLine: rangeInfo.startLine,
+                    endLine: rangeInfo.endLine,
                     comment: consolidatedComment
                 });
             }
@@ -758,9 +781,11 @@ export class ChatCompletion {
         Rules:
         - Only acknowledge threads that appear fixed. Do not generate replies for unresolved threads.
         - Do not duplicate prior comments.
+        - Return AT MOST 1 newComments item for the file, and only if it is materially important.
         - If a comment is a continuation/refinement of an existing unresolved thread, include that threadId in newComments instead of creating a separate issue.
         - Only omit threadId when the problem is genuinely new and not covered by any previous thread.
         - Keep acknowledgement messages concise (max 1 sentence).
+        - Keep any reply/new comment concise (max 2 short paragraphs, no long enumerated lists).
         - If you cannot comply with JSON schema, return: {"error":"PARSE_ERROR","raw":"<reason>"}.
         `;
 
@@ -795,13 +820,15 @@ export class ChatCompletion {
                     acknowledgements = validated.data.acknowledgements;
                     resolvedThreadIds = validated.data.resolvedThreadIds;
                     unresolvedThreadIds = validated.data.unresolvedThreadIds;
-                    newComments = validated.data.newComments.map((c) => ({
-                        fileName: c.fileName || fileName,
-                        startLine: c.startLine,
-                        endLine: c.endLine,
-                        comment: c.comment,
-                        threadId: c.threadId
-                    }));
+                    newComments = validated.data.newComments
+                        .slice(0, MAX_FOLLOW_UP_NEW_COMMENTS_PER_FILE)
+                        .map((c) => ({
+                            fileName: c.fileName || fileName,
+                            startLine: c.startLine,
+                            endLine: c.endLine,
+                            comment: this.trimComment(c.comment),
+                            threadId: c.threadId
+                        }));
                 } else {
                     tl.warning(`Follow-up response for ${fileName} failed schema validation. Raw content: ${content}`);
                 }

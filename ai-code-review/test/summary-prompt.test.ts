@@ -207,4 +207,109 @@ describe('Summary prompt shaping', () => {
             }
         ]);
     });
+
+    it('limits line-by-line review output to the top two comments in model order', async () => {
+        const create = async () => ({
+            choices: [{
+                message: {
+                    content: JSON.stringify({
+                        comments: [
+                            { startLine: 50, endLine: 50, comment: 'Highest priority' },
+                            { startLine: 10, endLine: 10, comment: 'Second priority' },
+                            { startLine: 20, endLine: 20, comment: 'Should be dropped' }
+                        ]
+                    })
+                }
+            }],
+            usage: { prompt_tokens: 10, completion_tokens: 20 }
+        });
+
+        const chat = new ChatCompletion(
+            {
+                chat: {
+                    completions: {
+                        create
+                    }
+                }
+            } as any,
+            true,
+            true,
+            true,
+            [],
+            16384,
+            1.0,
+            1.0,
+            undefined,
+            1,
+            true
+        );
+
+        const result = await chat.PerformLineByLineReview('diff', 'file.ts');
+
+        expect(result.comments).toEqual([
+            { fileName: 'file.ts', startLine: 50, endLine: 50, comment: 'Highest priority' },
+            { fileName: 'file.ts', startLine: 10, endLine: 10, comment: 'Second priority' }
+        ]);
+    });
+
+    it('limits follow-up new comments to one concise item', async () => {
+        const create = async () => ({
+            choices: [{
+                message: {
+                    content: JSON.stringify({
+                        acknowledgements: [],
+                        resolvedThreadIds: [],
+                        unresolvedThreadIds: [1],
+                        newComments: [
+                            {
+                                fileName: 'file.ts',
+                                startLine: 10,
+                                endLine: 12,
+                                comment: 'Important follow-up comment'
+                            },
+                            {
+                                fileName: 'file.ts',
+                                startLine: 20,
+                                endLine: 22,
+                                comment: 'Should be dropped'
+                            }
+                        ]
+                    })
+                }
+            }],
+            usage: { prompt_tokens: 10, completion_tokens: 20 }
+        });
+
+        const chat = new ChatCompletion(
+            {
+                chat: {
+                    completions: {
+                        create
+                    }
+                }
+            } as any,
+            true,
+            true,
+            true,
+            [],
+            16384,
+            1.0,
+            1.0,
+            undefined,
+            1,
+            true
+        );
+
+        const result = await chat.PerformFollowUpReview([], 'diff', 'file.ts');
+
+        expect(result.newComments).toEqual([
+            {
+                fileName: 'file.ts',
+                startLine: 10,
+                endLine: 12,
+                comment: 'Important follow-up comment',
+                threadId: undefined
+            }
+        ]);
+    });
 });
