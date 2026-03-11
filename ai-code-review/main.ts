@@ -149,7 +149,7 @@ export class Main {
         }
 
         // Retrieve necessary inputs for Azure OpenAI configuration
-        const extensionVersion = '4.0.11';
+        const extensionVersion = '4.0.12';
         const endpointUrl = tl.getInput('azureOpenAiDeploymentEndpointUrl', true)!;
         const apiKey = tl.getInput('azureOpenAiApiKey', true)!;
         const apiVersion = tl.getInput('azureOpenAiApiVersion', true)!;
