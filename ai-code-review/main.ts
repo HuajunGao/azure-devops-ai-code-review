@@ -10,6 +10,51 @@ export class Main {
     private static _chatCompletion: ChatCompletion;
     private static _repository: Repository;
     private static _pullRequest: PullRequest;
+    private static readonly AI_REVIEW_METADATA_REGEX = /<!-- ai-review:(\{[\s\S]*?\}) -->/;
+
+    private static extractAiReviewMetadata(content: string): { iterationId?: number } | null {
+        if (!content) {
+            return null;
+        }
+
+        const match = Main.AI_REVIEW_METADATA_REGEX.exec(content);
+        if (!match?.[1]) {
+            return null;
+        }
+
+        try {
+            return JSON.parse(match[1]) as { iterationId?: number };
+        } catch {
+            return null;
+        }
+    }
+
+    private static collectPriorAiThreadsByFile(threads: any[], buildServiceName: string): Map<string, any[]> {
+        const previousAiThreadsByFile = new Map<string, any[]>();
+
+        for (const thread of threads) {
+            const filePath = thread?.threadContext?.filePath as string | undefined;
+            const comments = Array.isArray(thread?.comments) ? thread.comments : [];
+            if (!filePath || comments.length === 0) {
+                continue;
+            }
+
+            const hasAiMetadata = comments.some((comment: any) =>
+                comment?.author?.displayName === buildServiceName &&
+                Main.extractAiReviewMetadata(typeof comment?.content === 'string' ? comment.content : '') !== null
+            );
+            if (!hasAiMetadata) {
+                continue;
+            }
+
+            const normalized = filePath.startsWith('/') ? filePath.substring(1) : filePath;
+            const list = previousAiThreadsByFile.get(normalized) ?? [];
+            list.push(thread);
+            previousAiThreadsByFile.set(normalized, list);
+        }
+
+        return previousAiThreadsByFile;
+    }
 
     private static async postFollowUpComment(
         fileToReview: string,
@@ -198,26 +243,19 @@ export class Main {
                     console.info(`Incremental filter applied: ${filesToReview.length}/${beforeCount} files to review (changed only).`);
                 }
 
-                // Gather previous AI (Build Service) threads on the previous iteration by file and capture prior summary
+                // Gather previous AI threads by file and capture prior summary.
+                // Azure DevOps thread iterationContext is not reliable for follow-up replies, so use embedded AI metadata instead.
                 const threads = await this._pullRequest.GetThreads();
                 const buildServiceName = getBuildServiceName();
                 console.info(`Scanning ${threads?.length ?? 0} PR threads for prior AI comments...`);
+                previousAiThreadsByFile = this.collectPriorAiThreadsByFile(threads, buildServiceName);
                 for (const thread of threads) {
-                    const itCtx = thread?.pullRequestThreadContext?.iterationContext;
                     const comments = Array.isArray(thread?.comments) ? thread.comments : [];
                     const hasAi = comments.some((c: any) => c?.author?.displayName === buildServiceName);
                     if (!hasAi) continue;
 
-                    const filePath = thread?.threadContext?.filePath as string | undefined;
-                    if (filePath && itCtx && itCtx.firstComparingIteration === previousIterationId) {
-                        const normalized = filePath.startsWith('/') ? filePath.substring(1) : filePath;
-                        const list = previousAiThreadsByFile.get(normalized) ?? [];
-                        list.push(thread);
-                        previousAiThreadsByFile.set(normalized, list);
-                    }
-
                     // Capture a previous AI summary from a general (repo-level) thread if available
-                    if (!filePath && !previousSummaryContent) {
+                    if (!thread?.threadContext?.filePath && !previousSummaryContent) {
                         for (let i = comments.length - 1; i >= 0; i--) {
                             const c = comments[i];
                             if (c?.author?.displayName === buildServiceName && typeof c?.content === 'string') {
