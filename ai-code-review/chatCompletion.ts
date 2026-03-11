@@ -37,7 +37,8 @@ export class ChatCompletion {
         modelTop_p: number = 1.0, // Model Top_p
         modelTemperature: number = 1.0, // Model Temperature
         modelReasoningEffort?: ReasoningEffort, // Optional reasoning effort for supported models
-        numberOfFilesToReview: number = 1 // Number of files in the pull request to review
+        numberOfFilesToReview: number = 1, // Number of files in the pull request to review
+        enableLineByLineReview: boolean = true
     ) {
         // Constructing the LLM params
         this.modelTop_p = modelTop_p;
@@ -73,15 +74,25 @@ export class ChatCompletion {
     - Only provide instructions for improvements
     - If you have no specific instructions for a certain topic, then do not mention the topic at all`;
 
+        const compactSummaryInstructions = enableLineByLineReview
+            ? `Because detailed line-by-line review is enabled, keep the narrative summary compact and non-duplicative:
+        - Limit the narrative portion to a short executive summary (roughly 2-5 bullets)
+        - Focus on the highest-risk themes, overall intent, and notable deltas
+        - Do not restate detailed issue descriptions that belong in inline comments
+        - Prefer counts/status language like "2 concerns remain" or "1 new security issue" when possible`
+            : `Provide a fuller review summary because line-by-line review may not be available.`;
+
         // Summary system prompt with shared diff format description
         this.summarySystemPrompt = `You are a code reviewer. Generate a concise summary of code changes in markdown format.
         
         ${this.baseReviewCriteria}
         
         ${this.diffFormatDescription}
+
+        ${compactSummaryInstructions}
         
     The response should be in markdown format (never return the literal text NO_COMMENT):
-        - Use bullet points if you have multiple comments. Utilize emojis to make your comments more engaging
+        - Use bullet points if you have multiple comments
         - Use the code block syntax for larger code snippets but do not wrap the whole response in a code block
         - Use inline code syntax for smaller inline code snippets
         
@@ -272,6 +283,11 @@ export class ChatCompletion {
         ${this.baseReviewCriteria}
 
         ${this.diffFormatDescription}
+
+        Because detailed line-by-line review is enabled, keep the follow-up summary very short and focused on deltas:
+        - Prefer a compact executive summary (roughly 2-5 bullets)
+        - Mention what was fixed, what remains, and any genuinely new concerns
+        - Do not restate detailed issue descriptions that belong in inline comments
 
         Response should be concise markdown with headings and bullet points. Keep it focused on deltas.
         Important: Never return the literal text NO_COMMENT. If there are no new concerns, write a short note like "No new concerns; changes look good" and briefly summarize the delta.`;

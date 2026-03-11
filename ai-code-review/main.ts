@@ -331,7 +331,8 @@ export class Main {
             modelTop_p,
             modelTemperature,
             modelReasoningEffort,
-            filesToReview.length
+            filesToReview.length,
+            enableLineByLineReview
         );
 
         // Clear existing comments based on mode
