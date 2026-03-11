@@ -62,6 +62,7 @@ export class ChatCompletion {
     modelTemperature: number = 1.0; // Model Temperature
     modelTop_p: number = 1.0; // Model Top_p
     private readonly modelReasoningEffort?: ReasoningEffort;
+    private readonly enableLineByLineReview: boolean;
 
     constructor(
         private readonly _openAi: AzureOpenAI, // OpenAI instance for generating text
@@ -80,6 +81,7 @@ export class ChatCompletion {
         this.modelTop_p = modelTop_p;
         this.modelTemperature = modelTemperature;
         this.modelReasoningEffort = modelReasoningEffort;
+        this.enableLineByLineReview = enableLineByLineReview;
 
         // Shared description of the enhanced numbered diff format
         this.diffFormatDescription = `The diff input is formatted with precise line numbers from the new file version:
@@ -264,6 +266,39 @@ export class ChatCompletion {
         return null;
     }
 
+    private buildSafeSummaryFallback(content: string, fallbackMessage: string): string {
+        const trimmed = content.trim();
+        if (!trimmed) {
+            return fallbackMessage;
+        }
+
+        // Do not leak raw JSON/object payloads into visible PR summaries.
+        if (trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('```')) {
+            return fallbackMessage;
+        }
+
+        return trimmed;
+    }
+
+    private parseLegacyLineComments(responseContent: string, fileName: string): { fileName: string, startLine: number, endLine: number, comment: string }[] {
+        const comments: { fileName: string, startLine: number, endLine: number, comment: string }[] = [];
+        const lineCommentRegex = /Line (\d+): (.+?)(?=\n|$)/g;
+        let match;
+
+        while ((match = lineCommentRegex.exec(responseContent)) !== null) {
+            const lineNumber = parseInt(match[1], 10);
+            const comment = match[2].trim();
+            comments.push({
+                fileName,
+                startLine: lineNumber,
+                endLine: lineNumber,
+                comment
+            });
+        }
+
+        return comments;
+    }
+
     public async GenerateSummary(diff: string, fileName: string): Promise<{ summary: string, filePriorities: FilePriorityInfo[], promptTokens: number, completionTokens: number }> {
         // Check token limits before processing
         if (this.doesMessageExceedTokenLimit(diff + this.summarySystemPrompt, this._maxTokens)) {
@@ -290,7 +325,7 @@ export class ChatCompletion {
         if (!validated.success) {
             tl.warning(`Summary response failed schema validation for ${fileName}: ${validated.error.message}`);
             return {
-                summary: content,
+                summary: this.buildSafeSummaryFallback(content, 'Review completed, but the summary could not be formatted safely.'),
                 filePriorities: [],
                 promptTokens: tokenUsage?.prompt_tokens ?? 0,
                 completionTokens: tokenUsage?.completion_tokens ?? 0
@@ -314,6 +349,13 @@ export class ChatCompletion {
         previousSummary: string | null,
         label: string = 'Changes Since Last Iteration'
     ): Promise<{ summary: string, filePriorities: FilePriorityInfo[], promptTokens: number, completionTokens: number }> {
+        const incrementalSummaryInstructions = this.enableLineByLineReview
+            ? `Because detailed line-by-line review is enabled, keep the follow-up summary very short and focused on deltas:
+        - Prefer a compact executive summary (roughly 2-5 bullets)
+        - Mention what was fixed, what remains, and any genuinely new concerns
+        - Do not restate detailed issue descriptions that belong in inline comments`
+            : `Because detailed line-by-line review is disabled, provide a slightly fuller follow-up summary that still focuses on deltas.`;
+
         const incrementalSystemPrompt = `You are a code reviewer providing a FOLLOW-UP summary for incremental changes only.
         Return JSON only with the following shape:
         {
@@ -330,10 +372,7 @@ export class ChatCompletion {
 
         ${this.diffFormatDescription}
 
-        Because detailed line-by-line review is enabled, keep the follow-up summary very short and focused on deltas:
-        - Prefer a compact executive summary (roughly 2-5 bullets)
-        - Mention what was fixed, what remains, and any genuinely new concerns
-        - Do not restate detailed issue descriptions that belong in inline comments
+        ${incrementalSummaryInstructions}
 
         Response should be concise markdown with headings and bullet points. Keep it focused on deltas.
         Important: Never return the literal text NO_COMMENT. If there are no new concerns, write a short note like "No new concerns; changes look good" and briefly summarize the delta.`;
@@ -358,7 +397,7 @@ export class ChatCompletion {
         if (!validated.success) {
             tl.warning(`Incremental summary response failed schema validation: ${validated.error.message}`);
             return {
-                summary: content,
+                summary: this.buildSafeSummaryFallback(content, 'Incremental review completed, but the summary could not be formatted safely.'),
                 filePriorities: [],
                 promptTokens: tokenUsage?.prompt_tokens ?? 0,
                 completionTokens: tokenUsage?.completion_tokens ?? 0
@@ -403,15 +442,17 @@ export class ChatCompletion {
             if (jsonResponse && (jsonResponse as ParseErrorPayload).error === 'PARSE_ERROR') {
                 tl.warning(`Model returned PARSE_ERROR for line review (${fileName}): ${(jsonResponse as ParseErrorPayload).raw ?? 'no details'}`);
                 comments = [];
+            } else if (!jsonResponse) {
+                comments = this.parseLegacyLineComments(responseContent, fileName);
             } else {
                 const validated = lineReviewResponseSchema.safeParse(jsonResponse);
                 if (validated.success) {
                     comments = validated.data.comments.map((item) => ({
-                    fileName,
-                    startLine: item.startLine,
-                    endLine: item.endLine,
-                    comment: item.comment
-                }));
+                        fileName,
+                        startLine: item.startLine,
+                        endLine: item.endLine,
+                        comment: item.comment
+                    }));
                 } else {
                     comments = [];
                 }
@@ -419,21 +460,7 @@ export class ChatCompletion {
         } catch (jsonError) {
             // Fallback to regex parsing if JSON parsing fails
             console.warn(`JSON parsing failed for ${fileName}, falling back to regex parsing: ${jsonError}`);
-            
-            // Regex to match "Line X: comment" format
-            const lineCommentRegex = /Line (\d+): (.+?)(?=\n|$)/g;
-            let match;
-
-            while ((match = lineCommentRegex.exec(responseContent)) !== null) {
-                const lineNumber = parseInt(match[1]);
-                const comment = match[2].trim();
-                comments.push({
-                    fileName,
-                    startLine: lineNumber,
-                    endLine: lineNumber,
-                    comment
-                });
-            }
+            comments = this.parseLegacyLineComments(responseContent, fileName);
         }
 
         // Consolidate multiple comments for the same line number
