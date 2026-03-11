@@ -12,7 +12,7 @@ export class Main {
     private static _pullRequest: PullRequest;
     private static readonly AI_REVIEW_METADATA_REGEX = /<!-- ai-review:(\{[\s\S]*?\}) -->/;
 
-    private static extractAiReviewMetadata(content: string): { iterationId?: number } | null {
+    private static extractAiReviewMetadata(content: string): { iterationId?: number; kind?: string; file?: string | null } | null {
         if (!content) {
             return null;
         }
@@ -23,13 +23,13 @@ export class Main {
         }
 
         try {
-            return JSON.parse(match[1]) as { iterationId?: number };
+            return JSON.parse(match[1]) as { iterationId?: number; kind?: string; file?: string | null };
         } catch {
             return null;
         }
     }
 
-    private static collectPriorAiThreadsByFile(threads: any[], buildServiceName: string): Map<string, any[]> {
+    private static collectPriorAiThreadsByFile(threads: any[], buildServiceName: string, latestIterationId: number): Map<string, any[]> {
         const previousAiThreadsByFile = new Map<string, any[]>();
 
         for (const thread of threads) {
@@ -39,10 +39,14 @@ export class Main {
                 continue;
             }
 
-            const hasAiMetadata = comments.some((comment: any) =>
-                comment?.author?.displayName === buildServiceName &&
-                Main.extractAiReviewMetadata(typeof comment?.content === 'string' ? comment.content : '') !== null
-            );
+            const hasAiMetadata = comments.some((comment: any) => {
+                if (comment?.author?.displayName !== buildServiceName) {
+                    return false;
+                }
+
+                const metadata = Main.extractAiReviewMetadata(typeof comment?.content === 'string' ? comment.content : '');
+                return typeof metadata?.iterationId === 'number' && metadata.iterationId < latestIterationId;
+            });
             if (!hasAiMetadata) {
                 continue;
             }
@@ -54,6 +58,52 @@ export class Main {
         }
 
         return previousAiThreadsByFile;
+    }
+
+    private static selectPreviousSummaryContent(threads: any[], buildServiceName: string, latestIterationId: number): string | null {
+        let selectedSummary: { iterationId: number; content: string } | null = null;
+
+        for (const thread of threads) {
+            if (thread?.threadContext?.filePath) {
+                continue;
+            }
+
+            const comments = Array.isArray(thread?.comments) ? thread.comments : [];
+            for (const comment of comments) {
+                if (comment?.author?.displayName !== buildServiceName || typeof comment?.content !== 'string') {
+                    continue;
+                }
+
+                const metadata = Main.extractAiReviewMetadata(comment.content);
+                if (!metadata || metadata.kind !== 'summary' || typeof metadata.iterationId !== 'number') {
+                    continue;
+                }
+
+                if (metadata.iterationId >= latestIterationId) {
+                    continue;
+                }
+
+                if (!selectedSummary || metadata.iterationId > selectedSummary.iterationId) {
+                    selectedSummary = {
+                        iterationId: metadata.iterationId,
+                        content: comment.content
+                    };
+                }
+            }
+        }
+
+        return selectedSummary?.content ?? null;
+    }
+
+    private static isThreadActive(thread: any): boolean {
+        const status = thread?.status;
+        if (typeof status === 'number') {
+            return status === 1;
+        }
+        if (typeof status === 'string') {
+            return status.toLowerCase() === 'active';
+        }
+        return true;
     }
 
     private static async postFollowUpComment(
@@ -248,23 +298,10 @@ export class Main {
                 const threads = await this._pullRequest.GetThreads();
                 const buildServiceName = getBuildServiceName();
                 console.info(`Scanning ${threads?.length ?? 0} PR threads for prior AI comments...`);
-                previousAiThreadsByFile = this.collectPriorAiThreadsByFile(threads, buildServiceName);
-                for (const thread of threads) {
-                    const comments = Array.isArray(thread?.comments) ? thread.comments : [];
-                    const hasAi = comments.some((c: any) => c?.author?.displayName === buildServiceName);
-                    if (!hasAi) continue;
-
-                    // Capture a previous AI summary from a general (repo-level) thread if available
-                    if (!thread?.threadContext?.filePath && !previousSummaryContent) {
-                        for (let i = comments.length - 1; i >= 0; i--) {
-                            const c = comments[i];
-                            if (c?.author?.displayName === buildServiceName && typeof c?.content === 'string') {
-                                previousSummaryContent = c.content;
-                                console.info(`Captured previous AI summary from a general thread.`);
-                                break;
-                            }
-                        }
-                    }
+                previousAiThreadsByFile = this.collectPriorAiThreadsByFile(threads, buildServiceName, latestIterationId!);
+                previousSummaryContent = this.selectPreviousSummaryContent(threads, buildServiceName, latestIterationId!);
+                if (previousSummaryContent) {
+                    console.info(`Captured previous AI summary from metadata-tagged general thread.`);
                 }
                 console.info(`Collected previous AI threads for ${previousAiThreadsByFile.size} files.`);
             } else {
@@ -445,7 +482,7 @@ export class Main {
                                 }
 
                                 // Only active threads are eligible for automated follow-up resolution.
-                                if (typeof thread?.status === 'number' && thread.status !== 1) {
+                                if (!this.isThreadActive(thread)) {
                                     return false;
                                 }
 
