@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 // Ensure task-lib variables are available for PullRequest constructor.
 import './mock-task-lib';
@@ -75,5 +75,27 @@ describe('PullRequest metadata helpers', () => {
         const metadata = pr.extractCommentMetadata(content);
         expect(metadata.kind).toBe('followup-reply');
         expect(metadata.threadId).toBe(1234);
+    });
+
+    it('builds the metadata comment index once and reuses it across duplicate checks', async () => {
+        const pr = new PullRequest() as any;
+        const threadOneComment = pr.appendCommentMetadata('Issue A', 'src/a.ts', 10, 10, 2, { kind: 'line' });
+        const threadTwoComment = pr.appendCommentMetadata('Issue B', 'src/b.ts', 20, 20, 2, { kind: 'line' });
+        const threadOneMetadata = pr.extractCommentMetadata(threadOneComment);
+        const threadTwoMetadata = pr.extractCommentMetadata(threadTwoComment);
+
+        pr.GetThreads = vi.fn().mockResolvedValue([{ id: 1 }, { id: 2 }]);
+        pr.GetComments = vi
+            .fn()
+            .mockResolvedValueOnce({ value: [{ id: 101, content: threadOneComment }] })
+            .mockResolvedValueOnce({ value: [{ id: 202, content: threadTwoComment }] });
+
+        const first = await pr.findExistingCommentByMetadataId(threadOneMetadata.commentId);
+        const second = await pr.findExistingCommentByMetadataId(threadTwoMetadata.commentId);
+
+        expect(first).toEqual({ threadId: 1, commentId: 101 });
+        expect(second).toEqual({ threadId: 2, commentId: 202 });
+        expect(pr.GetThreads).toHaveBeenCalledTimes(1);
+        expect(pr.GetComments).toHaveBeenCalledTimes(2);
     });
 });

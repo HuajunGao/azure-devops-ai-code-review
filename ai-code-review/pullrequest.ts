@@ -35,6 +35,9 @@ export class PullRequest {
     private readonly _pullRequestId: string;
     private readonly _author: string;
     private _cachedIterations: any = null;
+    private _cachedThreads: any[] | null = null;
+    private _threadCommentsCache = new Map<number, any>();
+    private _metadataCommentIndex: Map<string, { threadId: number; commentId: number }> | null = null;
     private static readonly METADATA_TRAILER_REGEX = /\n?<!-- ai-review:\{[\s\S]*\} -->\s*$/;
     private static readonly METADATA_INLINE_REGEX = /<!-- ai-review:(\{[\s\S]*?\}) -->/;
 
@@ -284,46 +287,74 @@ export class PullRequest {
         }
     }
 
-    private async findExistingCommentByMetadataId(commentId: string, threadId?: number): Promise<{ threadId: number; commentId: number } | null> {
-        if (!commentId) {
-            return null;
+    private clearThreadCaches(): void {
+        this._cachedThreads = null;
+        this._threadCommentsCache.clear();
+        this._metadataCommentIndex = null;
+    }
+
+    private async buildMetadataCommentIndex(): Promise<Map<string, { threadId: number; commentId: number }>> {
+        if (this._metadataCommentIndex) {
+            return this._metadataCommentIndex;
         }
 
-        const scanThread = async (thread: any): Promise<{ threadId: number; commentId: number } | null> => {
+        const index = new Map<string, { threadId: number; commentId: number }>();
+        const threads = await this.GetThreads();
+        for (const thread of threads) {
             const threadIdValue = thread?.id;
             if (typeof threadIdValue !== 'number') {
-                return null;
+                continue;
             }
 
-            const comments = await this.GetComments(thread);
+            let comments = thread?.comments;
             if (!Array.isArray(comments?.value)) {
-                return null;
+                comments = await this.GetComments(thread);
+            }
+
+            if (!Array.isArray(comments?.value)) {
+                continue;
             }
 
             for (const c of comments.value) {
                 const content = typeof c?.content === 'string' ? c.content : '';
                 const metadata = this.extractCommentMetadata(content);
-                if (metadata?.commentId === commentId && typeof c?.id === 'number') {
-                    return { threadId: threadIdValue, commentId: c.id };
+                if (metadata?.commentId && typeof c?.id === 'number' && !index.has(metadata.commentId)) {
+                    index.set(metadata.commentId, { threadId: threadIdValue, commentId: c.id });
                 }
             }
+        }
 
+        this._metadataCommentIndex = index;
+        return index;
+    }
+
+    private rememberMetadataComment(commentId: string | undefined, threadId: number | undefined, commentIdValue: number | undefined): void {
+        if (!commentId || typeof threadId !== 'number' || typeof commentIdValue !== 'number') {
+            return;
+        }
+
+        if (!this._metadataCommentIndex) {
+            this._metadataCommentIndex = new Map<string, { threadId: number; commentId: number }>();
+        }
+        this._metadataCommentIndex.set(commentId, { threadId, commentId: commentIdValue });
+    }
+
+    private async findExistingCommentByMetadataId(commentId: string, threadId?: number): Promise<{ threadId: number; commentId: number } | null> {
+        if (!commentId) {
             return null;
-        };
-
-        if (typeof threadId === 'number') {
-            return scanThread({ id: threadId });
         }
 
-        const threads = await this.GetThreads();
-        for (const thread of threads) {
-            const existing = await scanThread(thread);
-            if (existing) {
-                return existing;
-            }
+        const index = await this.buildMetadataCommentIndex();
+        const existing = index.get(commentId) || null;
+        if (!existing) {
+            return null;
         }
 
-        return null;
+        if (typeof threadId === 'number' && existing.threadId !== threadId) {
+            return null;
+        }
+
+        return existing;
     }
 
     public async AddComment(fileName: string, comment: string, startLine: number, endLine: number, metadataOptions?: CommentMetadataOptions): Promise<{ ok: boolean; threadId?: number; commentId?: number; }> {
@@ -441,9 +472,12 @@ export class PullRequest {
                     ? createdThread.comments[0]
                     : undefined;
                 const commentId: number | undefined = firstComment?.id;
+                this.clearThreadCaches();
+                this.rememberMetadataComment(metadataCommentId, threadId, commentId);
                 return { ok: true, threadId, commentId };
             } catch (e) {
                 console.warn('Could not parse created thread response for IDs:', e);
+                this.clearThreadCaches();
                 return { ok: true };
             }
         } catch (error) {
@@ -502,6 +536,15 @@ export class PullRequest {
             if (!response.ok) {
                 const responseText = await response.text();
                 tl.warning(`Failed to reply to thread ${threadId}: ${response.status} ${response.statusText}: ${responseText}`);
+            }
+            if (response.ok) {
+                try {
+                    const createdComment = await response.json();
+                    this.clearThreadCaches();
+                    this.rememberMetadataComment(metadataCommentId, threadId, createdComment?.id);
+                } catch {
+                    this.clearThreadCaches();
+                }
             }
             return response.ok;
         } catch (error) {
@@ -608,6 +651,7 @@ export class PullRequest {
     // Method to delete all comments made by the Build Service in the pull request
     public async DeleteComments() {
         const buildServiceName = getBuildServiceName();
+        this.clearThreadCaches();
 
         console.info(`Looking for comments by: "${buildServiceName}"`);
 
@@ -634,6 +678,10 @@ export class PullRequest {
 
     // Method to retrieve all threads associated with the pull request
     public async GetThreads(): Promise<any[]> {
+        if (this._cachedThreads) {
+            return this._cachedThreads;
+        }
+
         // Constructing endpoint to get threads
         let threadsEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads?api-version=${apiVersion}`;
 
@@ -662,6 +710,7 @@ export class PullRequest {
             // Return all threads - both line-by-line comments (with threadContext) and summary comments (without threadContext)
             // This allows deletion of both types of comments
             console.info(`Retrieved ${threads.value.length} total threads (including both line comments and summary comments)`);
+            this._cachedThreads = threads.value;
             return threads.value;
         } catch (error) {
             console.error('Error parsing threads response:', error);
@@ -671,6 +720,11 @@ export class PullRequest {
 
     // Method to get comments from a specific thread
     public async GetComments(thread: any): Promise<any> {
+        const threadId = thread?.id;
+        if (typeof threadId === 'number' && this._threadCommentsCache.has(threadId)) {
+            return this._threadCommentsCache.get(threadId);
+        }
+
         // Constructing endpoint to get comments for a thread
         let commentsEndpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${thread.id}/comments?api-version=${apiVersion}`;
 
@@ -686,9 +740,19 @@ export class PullRequest {
         // Handle response status
         if (!commentsResponse.ok) {
             tl.warning(`Failed to retrieve comments from url ${commentsEndpoint} the response was ${commentsResponse.statusText}`); // Log warning if retrieval fails
+            return { value: [] };
         }
 
-        return await commentsResponse.json(); // Return comments as JSON
+        try {
+            const comments = await commentsResponse.json();
+            if (typeof threadId === 'number') {
+                this._threadCommentsCache.set(threadId, comments);
+            }
+            return comments;
+        } catch (error) {
+            tl.warning(`Failed to parse comments response from url ${commentsEndpoint}: ${error}`);
+            return { value: [] };
+        }
     }
 
 }

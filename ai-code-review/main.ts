@@ -291,19 +291,24 @@ export class Main {
                     const beforeCount = filesToReview.length;
                     filesToReview = filesToReview.filter(f => changedPaths!.has(f));
                     console.info(`Incremental filter applied: ${filesToReview.length}/${beforeCount} files to review (changed only).`);
+                } else {
+                    console.warn('FOLLOW-UP: Iteration compare returned no changed file paths; skipping incremental review to avoid re-reviewing the full PR.');
+                    filesToReview = [];
                 }
 
-                // Gather previous AI threads by file and capture prior summary.
-                // Azure DevOps thread iterationContext is not reliable for follow-up replies, so use embedded AI metadata instead.
-                const threads = await this._pullRequest.GetThreads();
-                const buildServiceName = getBuildServiceName();
-                console.info(`Scanning ${threads?.length ?? 0} PR threads for prior AI comments...`);
-                previousAiThreadsByFile = this.collectPriorAiThreadsByFile(threads, buildServiceName, latestIterationId!);
-                previousSummaryContent = this.selectPreviousSummaryContent(threads, buildServiceName, latestIterationId!);
-                if (previousSummaryContent) {
-                    console.info(`Captured previous AI summary from metadata-tagged general thread.`);
+                if (filesToReview.length > 0) {
+                    // Gather previous AI threads by file and capture prior summary.
+                    // Azure DevOps thread iterationContext is not reliable for follow-up replies, so use embedded AI metadata instead.
+                    const threads = await this._pullRequest.GetThreads();
+                    const buildServiceName = getBuildServiceName();
+                    console.info(`Scanning ${threads?.length ?? 0} PR threads for prior AI comments...`);
+                    previousAiThreadsByFile = this.collectPriorAiThreadsByFile(threads, buildServiceName, latestIterationId!);
+                    previousSummaryContent = this.selectPreviousSummaryContent(threads, buildServiceName, latestIterationId!);
+                    if (previousSummaryContent) {
+                        console.info(`Captured previous AI summary from metadata-tagged general thread.`);
+                    }
+                    console.info(`Collected previous AI threads for ${previousAiThreadsByFile.size} files.`);
                 }
-                console.info(`Collected previous AI threads for ${previousAiThreadsByFile.size} files.`);
             } else {
                 mode = 'first';
                 console.info(`Operating in FIRST-ITERATION mode.`);
