@@ -56,6 +56,7 @@ const followUpResponseSchema = z.object({
 const MAX_LINE_COMMENTS_PER_FILE = 2;
 const MAX_FOLLOW_UP_NEW_COMMENTS_PER_FILE = 1;
 const MAX_COMMENT_CHARACTERS = 500;
+const FILE_PRIORITY_PATTERN = /\b(HIGH|MEDIUM|LOW)\b/i;
 
 export class ChatCompletion {
     private readonly systemMessage: string = ''; // Initialize an empty system message
@@ -314,6 +315,59 @@ export class ChatCompletion {
         return `${normalized.slice(0, maxLength - 3).trimEnd()}...`;
     }
 
+    private normalizeSummaryPayload(parsed: any): { humanSummary: string; filePriorities: Array<{ fileName: string; priority: FilePriority; notes?: string }> } | null {
+        if (!parsed || typeof parsed !== 'object') {
+            return null;
+        }
+
+        const humanSummary = typeof parsed.humanSummary === 'string' ? parsed.humanSummary.trim() : '';
+        if (!humanSummary) {
+            return null;
+        }
+
+        const normalizedPriorities: Array<{ fileName: string; priority: FilePriority; notes?: string }> = [];
+        const rawPriorities = Array.isArray(parsed.filePriorities) ? parsed.filePriorities : [];
+
+        for (const item of rawPriorities) {
+            if (item && typeof item === 'object') {
+                const validated = filePrioritySchema.safeParse(item);
+                if (validated.success) {
+                    normalizedPriorities.push(validated.data);
+                }
+                continue;
+            }
+
+            if (typeof item === 'string') {
+                const trimmed = item.trim();
+                if (!trimmed) {
+                    continue;
+                }
+
+                const priorityMatch = trimmed.match(FILE_PRIORITY_PATTERN);
+                if (!priorityMatch) {
+                    continue;
+                }
+
+                const inferredPriority = priorityMatch[1].toUpperCase() as FilePriority;
+                const fileName = trimmed
+                    .replace(FILE_PRIORITY_PATTERN, '')
+                    .replace(/^[\s:,-]+|[\s:,-]+$/g, '');
+
+                if (fileName) {
+                    normalizedPriorities.push({
+                        fileName,
+                        priority: inferredPriority
+                    });
+                }
+            }
+        }
+
+        return {
+            humanSummary,
+            filePriorities: normalizedPriorities
+        };
+    }
+
     public async GenerateSummary(diff: string, fileName: string): Promise<{ summary: string, filePriorities: FilePriorityInfo[], promptTokens: number, completionTokens: number }> {
         // Check token limits before processing
         if (this.doesMessageExceedTokenLimit(diff + this.summarySystemPrompt, this._maxTokens)) {
@@ -336,7 +390,8 @@ export class ChatCompletion {
         console.info(`Summary generation usage: ${JSON.stringify(tokenUsage)}`);
         const content = summaryResponse.choices[0].message.content ?? '';
         const parsed = this.parseJsonFromContent(content);
-        const validated = summaryResponseSchema.safeParse(parsed);
+        const normalized = this.normalizeSummaryPayload(parsed);
+        const validated = summaryResponseSchema.safeParse(normalized);
         if (!validated.success) {
             tl.warning(`Summary response failed schema validation for ${fileName}: ${validated.error.message}`);
             return {
@@ -408,7 +463,8 @@ export class ChatCompletion {
         console.info(`Incremental summary usage: ${JSON.stringify(tokenUsage)}`);
         const content = response.choices[0].message.content ?? '';
         const parsed = this.parseJsonFromContent(content);
-        const validated = summaryResponseSchema.safeParse(parsed);
+        const normalized = this.normalizeSummaryPayload(parsed);
+        const validated = summaryResponseSchema.safeParse(normalized);
         if (!validated.success) {
             tl.warning(`Incremental summary response failed schema validation: ${validated.error.message}`);
             return {

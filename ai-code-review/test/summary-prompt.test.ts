@@ -166,6 +166,53 @@ describe('Summary prompt shaping', () => {
         expect(capturedSystemPrompt).not.toContain('Because detailed line-by-line review is enabled');
     });
 
+    it('keeps a valid incremental humanSummary even when filePriorities are malformed', async () => {
+        const create = async () => ({
+            choices: [{
+                message: {
+                    content: JSON.stringify({
+                        humanSummary: 'Incremental summary stays usable.',
+                        filePriorities: [
+                            'notebooks/model_manager_api/utils.py',
+                            'sam/model_manager_utilities/register_sam.py HIGH'
+                        ]
+                    })
+                }
+            }],
+            usage: { prompt_tokens: 10, completion_tokens: 20 }
+        });
+
+        const chat = new ChatCompletion(
+            {
+                chat: {
+                    completions: {
+                        create
+                    }
+                }
+            } as any,
+            true,
+            true,
+            true,
+            [],
+            16384,
+            1.0,
+            1.0,
+            undefined,
+            1,
+            true
+        );
+
+        const result = await chat.GenerateIncrementalSummary('diff', 'previous');
+
+        expect(result.summary).toBe('Incremental summary stays usable.');
+        expect(result.filePriorities).toEqual([
+            {
+                fileName: 'sam/model_manager_utilities/register_sam.py',
+                priority: 'HIGH'
+            }
+        ]);
+    });
+
     it('falls back to legacy line parsing when structured output is absent', async () => {
         const create = async () => ({
             choices: [{
