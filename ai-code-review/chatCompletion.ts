@@ -153,7 +153,8 @@ export class ChatCompletion {
     - Overall assessment based on the review criteria above
         
         If there are no issues or risks to call out, still provide a brief neutral summary of what changed (e.g., "No significant issues introduced; minor updates only").
-        The filePriorities array must always be valid JSON. Use an empty array when there are no file priorities to provide.`;
+        The filePriorities array must always be valid JSON. Use an empty array when there are no file priorities to provide.
+        Each filePriorities item MUST be an object with fileName and priority fields. Never return plain strings inside filePriorities. If unsure, return an empty array.`;
 
         // Line-by-line review system prompt with JSON response format and shared diff description
         this.lineReviewSystemPrompt = `You are a code reviewer. Analyze the provided code diff and generate specific line-by-line comments for CRITICAL ISSUES ONLY.
@@ -368,6 +369,72 @@ export class ChatCompletion {
         };
     }
 
+    private async repairSummaryPayload(content: string): Promise<any | null> {
+        const trimmed = content.trim();
+        if (!trimmed) {
+            return null;
+        }
+
+        const response = await this.createChatCompletion([
+            {
+                role: 'system',
+                content: `You repair malformed JSON from another model step.
+Return JSON only with this exact shape:
+{
+  "humanSummary": "markdown summary to post",
+  "filePriorities": [
+    { "fileName": "src/foo.ts", "priority": "HIGH", "notes": "optional" }
+  ]
+}
+
+Rules:
+- Preserve the original humanSummary meaning as closely as possible.
+- filePriorities items must be objects, never strings.
+- Allowed priority values: HIGH, MEDIUM, LOW.
+- If file priorities are unclear or malformed, return an empty array.
+- Do not invent new issues beyond the provided content.`
+            },
+            {
+                role: 'user',
+                content: `Repair this malformed summary payload into the required JSON shape:\n${trimmed}`
+            }
+        ], { jsonMode: true });
+
+        return this.parseJsonFromContent(response.choices[0].message.content ?? '');
+    }
+
+    private async parseSummaryResponse(
+        content: string,
+        validationLabel: string
+    ): Promise<{ summary: string; filePriorities: FilePriorityInfo[] } | null> {
+        const parsed = this.parseJsonFromContent(content);
+        const normalized = this.normalizeSummaryPayload(parsed);
+        const validated = summaryResponseSchema.safeParse(normalized);
+        if (validated.success) {
+            return {
+                summary: validated.data.humanSummary,
+                filePriorities: validated.data.filePriorities
+            };
+        }
+
+        tl.warning(`${validationLabel}: ${validated.error.message}`);
+
+        if (!normalized) {
+            const repaired = await this.repairSummaryPayload(content);
+            const repairedNormalized = this.normalizeSummaryPayload(repaired);
+            const repairedValidated = summaryResponseSchema.safeParse(repairedNormalized);
+            if (repairedValidated.success) {
+                console.info(`${validationLabel}: repaired malformed summary payload successfully.`);
+                return {
+                    summary: repairedValidated.data.humanSummary,
+                    filePriorities: repairedValidated.data.filePriorities
+                };
+            }
+        }
+
+        return null;
+    }
+
     public async GenerateSummary(diff: string, fileName: string): Promise<{ summary: string, filePriorities: FilePriorityInfo[], promptTokens: number, completionTokens: number }> {
         // Check token limits before processing
         if (this.doesMessageExceedTokenLimit(diff + this.summarySystemPrompt, this._maxTokens)) {
@@ -389,11 +456,8 @@ export class ChatCompletion {
         const tokenUsage = summaryResponse.usage;
         console.info(`Summary generation usage: ${JSON.stringify(tokenUsage)}`);
         const content = summaryResponse.choices[0].message.content ?? '';
-        const parsed = this.parseJsonFromContent(content);
-        const normalized = this.normalizeSummaryPayload(parsed);
-        const validated = summaryResponseSchema.safeParse(normalized);
-        if (!validated.success) {
-            tl.warning(`Summary response failed schema validation for ${fileName}: ${validated.error.message}`);
+        const parsedSummary = await this.parseSummaryResponse(content, `Summary response failed schema validation for ${fileName}`);
+        if (!parsedSummary) {
             return {
                 summary: this.buildSafeSummaryFallback(content, 'Review completed, but the summary could not be formatted safely.'),
                 filePriorities: [],
@@ -403,8 +467,8 @@ export class ChatCompletion {
         }
 
         return {
-            summary: validated.data.humanSummary,
-            filePriorities: validated.data.filePriorities,
+            summary: parsedSummary.summary,
+            filePriorities: parsedSummary.filePriorities,
             promptTokens: tokenUsage?.prompt_tokens ?? 0,
             completionTokens: tokenUsage?.completion_tokens ?? 0
         };
@@ -445,7 +509,8 @@ export class ChatCompletion {
         ${incrementalSummaryInstructions}
 
         Response should be concise markdown with headings and bullet points. Keep it focused on deltas.
-        Important: Never return the literal text NO_COMMENT. If there are no new concerns, write a short note like "No new concerns; changes look good" and briefly summarize the delta.`;
+        Important: Never return the literal text NO_COMMENT. If there are no new concerns, write a short note like "No new concerns; changes look good" and briefly summarize the delta.
+        Each filePriorities item MUST be an object with fileName and priority fields. Never return plain strings inside filePriorities. If unsure, return an empty array.`;
 
         const userContent = `PREVIOUS AI SUMMARY (if any):\n${previousSummary ?? '(none)'}\n\nINCREMENTAL NUMBERED DIFF (${label}):\n${incrementalDiff}`;
 
@@ -462,11 +527,8 @@ export class ChatCompletion {
         const tokenUsage = response.usage;
         console.info(`Incremental summary usage: ${JSON.stringify(tokenUsage)}`);
         const content = response.choices[0].message.content ?? '';
-        const parsed = this.parseJsonFromContent(content);
-        const normalized = this.normalizeSummaryPayload(parsed);
-        const validated = summaryResponseSchema.safeParse(normalized);
-        if (!validated.success) {
-            tl.warning(`Incremental summary response failed schema validation: ${validated.error.message}`);
+        const parsedSummary = await this.parseSummaryResponse(content, 'Incremental summary response failed schema validation');
+        if (!parsedSummary) {
             return {
                 summary: this.buildSafeSummaryFallback(content, 'Incremental review completed, but the summary could not be formatted safely.'),
                 filePriorities: [],
@@ -476,8 +538,8 @@ export class ChatCompletion {
         }
 
         return {
-            summary: validated.data.humanSummary,
-            filePriorities: validated.data.filePriorities,
+            summary: parsedSummary.summary,
+            filePriorities: parsedSummary.filePriorities,
             promptTokens: tokenUsage?.prompt_tokens ?? 0,
             completionTokens: tokenUsage?.completion_tokens ?? 0
         };

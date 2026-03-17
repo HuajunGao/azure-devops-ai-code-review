@@ -21,6 +21,7 @@ describe('Summary prompt shaping', () => {
         expect(chat.summarySystemPrompt).toContain('keep the narrative summary compact and non-duplicative');
         expect(chat.summarySystemPrompt).toContain('Populate filePriorities');
         expect(chat.summarySystemPrompt).toContain('"filePriorities"');
+        expect(chat.summarySystemPrompt).toContain('Never return plain strings inside filePriorities');
     });
 
     it('does not force compact summary instructions when line-by-line review is disabled', () => {
@@ -211,6 +212,62 @@ describe('Summary prompt shaping', () => {
                 priority: 'HIGH'
             }
         ]);
+    });
+
+    it('repairs a malformed summary payload once when humanSummary is missing but recoverable', async () => {
+        const create = async (_request: any) => {
+            if (!(create as any).count) {
+                (create as any).count = 1;
+                return {
+                    choices: [{
+                        message: {
+                            content: JSON.stringify({
+                                summary: 'Recovered via repair.',
+                                filePriorities: ['src/foo.ts HIGH']
+                            })
+                        }
+                    }],
+                    usage: { prompt_tokens: 10, completion_tokens: 20 }
+                };
+            }
+
+            return {
+                choices: [{
+                    message: {
+                        content: JSON.stringify({
+                            humanSummary: 'Recovered via repair.',
+                            filePriorities: [{ fileName: 'src/foo.ts', priority: 'HIGH' }]
+                        })
+                    }
+                }],
+                usage: { prompt_tokens: 5, completion_tokens: 5 }
+            };
+        };
+
+        const chat = new ChatCompletion(
+            {
+                chat: {
+                    completions: {
+                        create
+                    }
+                }
+            } as any,
+            true,
+            true,
+            true,
+            [],
+            16384,
+            1.0,
+            1.0,
+            undefined,
+            1,
+            true
+        );
+
+        const result = await chat.GenerateIncrementalSummary('diff', 'previous');
+
+        expect(result.summary).toBe('Recovered via repair.');
+        expect(result.filePriorities).toEqual([{ fileName: 'src/foo.ts', priority: 'HIGH' }]);
     });
 
     it('falls back to legacy line parsing when structured output is absent', async () => {
