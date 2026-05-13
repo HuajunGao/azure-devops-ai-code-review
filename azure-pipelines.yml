@@ -105,10 +105,39 @@ steps:
   displayName: 'Publish VSIX package'
 
 - script: |
-    npx tfx-cli extension publish \
-      --token $(MarketplaceAccessToken) \
-      --publisher $(Publisher) \
-      --vsix *.vsix \
-      --bypass-scope-check \
-      --bypass-validation
+    max_attempts=5
+    attempt=1
+
+    while [ "$attempt" -le "$max_attempts" ]; do
+      echo "Publishing extension to Marketplace (attempt $attempt/$max_attempts)..."
+
+      set +e
+      npx tfx-cli extension publish \
+        --token $(MarketplaceAccessToken) \
+        --publisher $(Publisher) \
+        --vsix *.vsix \
+        --bypass-scope-check \
+        --bypass-validation 2>&1 | tee /tmp/tfx-publish.log
+      publish_exit=${PIPESTATUS[0]}
+      set -e
+
+      if [ "$publish_exit" -eq 0 ]; then
+        exit 0
+      fi
+
+      if ! grep -Eq "RequestBlockedException|resource 'Concurrency'|Rate limits" /tmp/tfx-publish.log; then
+        echo "Marketplace publish failed with a non-retryable error."
+        exit "$publish_exit"
+      fi
+
+      if [ "$attempt" -eq "$max_attempts" ]; then
+        echo "Marketplace publish was still rate limited after $max_attempts attempts."
+        exit "$publish_exit"
+      fi
+
+      sleep_seconds=$((attempt * 30))
+      echo "Marketplace publish was rate limited. Retrying in ${sleep_seconds}s..."
+      sleep "$sleep_seconds"
+      attempt=$((attempt + 1))
+    done
   displayName: Publish to Marketplace
