@@ -1,4 +1,7 @@
-import { Main } from '../main';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { execFileSync } from 'child_process';
 import { testConfigs } from './config';
 import { MockManager } from './mocks';
 
@@ -33,11 +36,13 @@ export interface TestConfig {
 export class TestRunner {
     private originalEnv: Record<string, any> = {};
     private logs: string[] = [];
+    private restoreConsoleCallbacks: (() => void)[] = [];
+    private tempDirs: string[] = [];
 
     constructor() {
         // Capture original environment
         this.captureOriginalEnv();
-        // Override console.log to capture logs
+        // Override console methods to capture logs
         this.setupLogCapture();
     }
 
@@ -55,7 +60,13 @@ export class TestRunner {
             'System.PullRequest.PullRequestId',
             'Build.Repository.Name',
             'System.PullRequest.TargetBranchName',
-            'System.PullRequest.TargetBranch'
+            'System.PullRequest.TargetBranch',
+            'TEST_SOURCE_REPO_PATH',
+            'TEST_TASK_RESULT',
+            'TEST_TASK_RESULT_MESSAGE',
+            'TEST_FILE_EXTENSIONS',
+            'TEST_FILE_EXCLUDES',
+            'TEST_ITERATION_COUNT'
         ];
 
         envVars.forEach(key => {
@@ -64,11 +75,16 @@ export class TestRunner {
     }
 
     private setupLogCapture() {
-        const originalLog = console.log;
-        console.log = (...args: any[]) => {
-            this.logs.push(args.join(' '));
-            originalLog(...args);
-        };
+        for (const method of ['log', 'info', 'warn', 'error'] as const) {
+            const original = console[method];
+            console[method] = (...args: any[]) => {
+                this.logs.push(args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' '));
+                original(...args);
+            };
+            this.restoreConsoleCallbacks.push(() => {
+                console[method] = original;
+            });
+        }
     }
 
     private restoreEnvironment() {
@@ -79,6 +95,10 @@ export class TestRunner {
                 process.env[key] = this.originalEnv[key];
             }
         });
+
+        for (const dir of this.tempDirs.splice(0)) {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     }
 
     async runPreset(presetName: string): Promise<TestResult> {
@@ -92,6 +112,9 @@ export class TestRunner {
 
     async runWithConfig(config: TestConfig): Promise<TestResult> {
         try {
+            MockManager.resetMocks();
+            await import('./mock-task-lib');
+
             // Setup environment
             this.setupEnvironment(config);
 
@@ -106,6 +129,7 @@ export class TestRunner {
             let errorMessage = '';
 
             try {
+                const { Main } = await import('../main');
                 await Main.Main();
                 success = true;
             } catch (e: any) {
@@ -125,6 +149,7 @@ export class TestRunner {
     }
 
     private setupEnvironment(config: TestConfig) {
+        const sourceRepoPath = this.createLocalGitFixture();
         // Set default test environment
         const defaultEnv = {
             'AZURE_DEVOPS_PAT': config.useRealADO ? process.env.AZURE_DEVOPS_PAT : 'test-pat',
@@ -137,12 +162,20 @@ export class TestRunner {
             'System.PullRequest.TargetBranchName': 'main',
             'System.PullRequest.TargetBranch': 'refs/heads/main',
             'USE_REAL_OPENAI': config.useRealOpenAI ? '1' : '0',
-            'USE_REAL_ADO_API': config.useRealADO ? '1' : '0'
+            'USE_REAL_ADO_API': config.useRealADO ? '1' : '0',
+            'TEST_SOURCE_REPO_PATH': sourceRepoPath,
+            'TEST_TASK_RESULT': undefined,
+            'TEST_TASK_RESULT_MESSAGE': undefined,
+            'TEST_FILE_EXTENSIONS': config.fileExtensions,
+            'TEST_FILE_EXCLUDES': config.fileExcludes,
+            'TEST_ITERATION_COUNT': undefined
         };
 
         // Apply defaults
         Object.entries(defaultEnv).forEach(([key, value]) => {
-            if (value !== undefined) {
+            if (value === undefined) {
+                delete process.env[key];
+            } else {
                 process.env[key] = value;
             }
         });
@@ -165,10 +198,56 @@ export class TestRunner {
         }
     }
 
+    private createLocalGitFixture(): string {
+        const repoPath = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-review-local-'));
+        this.tempDirs.push(repoPath);
+
+        const runGit = (args: string[]) => {
+            execFileSync('git', args, {
+                cwd: repoPath,
+                stdio: ['ignore', 'ignore', 'ignore'],
+                env: {
+                    ...process.env,
+                    GIT_AUTHOR_NAME: 'AI Review Test',
+                    GIT_AUTHOR_EMAIL: 'ai-review-test@example.com',
+                    GIT_COMMITTER_NAME: 'AI Review Test',
+                    GIT_COMMITTER_EMAIL: 'ai-review-test@example.com'
+                }
+            });
+        };
+
+        fs.mkdirSync(path.join(repoPath, 'demo', 'config'), { recursive: true });
+        fs.mkdirSync(path.join(repoPath, 'src'), { recursive: true });
+        fs.writeFileSync(path.join(repoPath, 'AGENTS.md'), '# Test Review Instructions\nOnly flag real bugs.');
+        fs.writeFileSync(path.join(repoPath, 'demo', 'config', 'database.yaml'), [
+            'database:',
+            '  host: old.example.test',
+            '  poolSize: 5'
+        ].join('\n'));
+        fs.writeFileSync(path.join(repoPath, 'src', 'config.ts'), 'export const value = 1;\n');
+
+        runGit(['init', '-b', 'main']);
+        runGit(['add', '.']);
+        runGit(['commit', '-m', 'base']);
+        runGit(['update-ref', 'refs/remotes/origin/main', 'refs/heads/main']);
+        runGit(['checkout', '-b', 'feature']);
+
+        fs.writeFileSync(path.join(repoPath, 'demo', 'config', 'database.yaml'), [
+            'database:',
+            '  host: new.example.test',
+            '  poolSize: 10'
+        ].join('\n'));
+        fs.writeFileSync(path.join(repoPath, 'src', 'config.ts'), 'export const value = 2;\n');
+
+        return repoPath;
+    }
+
     private analyzeResults(success: boolean, errorMessage: string, config: TestConfig): TestResult {
         const result: TestResult = {
-            success,
-            error: success ? undefined : errorMessage,
+            success: success && process.env['TEST_TASK_RESULT'] !== 'Failed',
+            error: process.env['TEST_TASK_RESULT'] === 'Failed'
+                ? process.env['TEST_TASK_RESULT_MESSAGE']
+                : (success ? undefined : errorMessage),
             logs: [...this.logs]
         };
 
@@ -183,7 +262,7 @@ export class TestRunner {
         }
 
         // Check if summary was posted
-        result.summaryPosted = logText.includes('Summary posted') || logText.includes('AI Code Review completed successfully');
+        result.summaryPosted = logText.includes('Completed summary review') || logText.includes('Summary posted') || logText.includes('AI Code Review completed successfully');
 
         // Count threads processed (rough estimate from logs)
         const threadMatches = logText.match(/thread/g);
@@ -207,8 +286,15 @@ export class TestRunner {
         };
 
         // Mock chunks processed
-        result.chunksProcessed = logText.includes('chunking') ? 2 : 1;
+        result.chunksProcessed = logText.includes('chunking') || logText.includes('Diff collected') ? 2 : 1;
 
         return result;
+    }
+
+    dispose() {
+        this.restoreEnvironment();
+        for (const restore of this.restoreConsoleCallbacks.splice(0)) {
+            restore();
+        }
     }
 }

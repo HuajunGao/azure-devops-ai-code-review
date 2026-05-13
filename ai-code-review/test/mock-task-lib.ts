@@ -6,6 +6,7 @@ const originalModule = require('azure-pipelines-task-lib/task');
 // Store original functions
 const originalGetVariable = originalModule.getVariable;
 const originalGetInput = originalModule.getInput;
+const originalSetResult = originalModule.setResult;
 
 // console.log('🔧 Monkey-patching azure-pipelines-task-lib for local testing...');
 
@@ -96,6 +97,12 @@ originalModule.getBoolInput = function (name: string, required?: boolean) {
     const result = mapping[name] ?? false;
     // console.log(`🔘 getBoolInput(${name}) = ${result}`);
     return result;
+};
+
+originalModule.setResult = function (result: any, message: string, done?: boolean) {
+    process.env['TEST_TASK_RESULT'] = originalModule.TaskResult?.[result] ?? String(result);
+    process.env['TEST_TASK_RESULT_MESSAGE'] = message;
+    return originalSetResult.call(this, result, message, done);
 };
 
 console.log('✅ Task lib monkey-patch complete');

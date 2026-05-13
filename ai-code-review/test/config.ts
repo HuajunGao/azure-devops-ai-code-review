@@ -5,14 +5,20 @@ export const testConfigs: Record<string, TestConfig> = {
         useRealOpenAI: false,
         useRealADO: false,
         fileExtensions: '.ts,.js',
-        expectedFilesReviewed: 3
+        expectedFilesReviewed: 3,
+        envOverrides: {
+            TEST_ITERATION_COUNT: '1'
+        }
     },
 
     'first-review': {
         useRealOpenAI: false,
         useRealADO: false,
         fileExtensions: '.ts,.js,.json',
-        expectedFilesReviewed: 5
+        expectedFilesReviewed: 5,
+        envOverrides: {
+            TEST_ITERATION_COUNT: '1'
+        }
     },
 
     'follow-up': {
@@ -21,14 +27,14 @@ export const testConfigs: Record<string, TestConfig> = {
         envOverrides: {
             'System.PullRequest.PullRequestId': '1442'
         },
-        fileExtensions: '.ts,.js',
+        fileExtensions: '.yaml',
         expectedFilesReviewed: 2
     },
 
     'large-diff': {
         useRealOpenAI: false,
         useRealADO: false,
-        fileExtensions: '.ts,.js,.py,.md',
+        fileExtensions: '.yaml',
         expectedFilesReviewed: 10
     },
 
