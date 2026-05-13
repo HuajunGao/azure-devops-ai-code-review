@@ -53,6 +53,10 @@ originalModule.getInput = function (name: string, required?: boolean) {
         fileExcludes: process.env['TEST_FILE_EXCLUDES'] || '',
         folderExcludes: process.env['TEST_FOLDER_EXCLUDES'] || '',
         additionalPrompts: process.env['TEST_ADDITIONAL_PROMPTS'] || '',
+        repoInstructionFiles: process.env['TEST_REPO_INSTRUCTION_FILES'] || 'AGENTS.md,.ai-review.md',
+        includeRepoContext: process.env['TEST_INCLUDE_REPO_CONTEXT'] || 'true',
+        repoContextMaxTokens: process.env['TEST_REPO_CONTEXT_MAX_TOKENS'] || '6000',
+        fileContextLines: process.env['TEST_FILE_CONTEXT_LINES'] || '80',
         promptTokensPricePerMillionTokens: process.env['PROMPT_TOKENS_PRICE'] || '0',
         completionTokensPricePerMillionTokens: process.env['COMPLETION_TOKENS_PRICE'] || '0',
         maxTokens: process.env['TEST_MAX_TOKENS'] || '16384',
@@ -67,7 +71,7 @@ originalModule.getInput = function (name: string, required?: boolean) {
         reviewBugs: 'true',
         reviewPerformance: 'true',
         reviewBestPractices: 'true',
-        sourceRepoPath: ''
+        sourceRepoPath: process.env['TEST_SOURCE_REPO_PATH'] || ''
     };
 
     const result = mapping[name] ?? '';
@@ -85,7 +89,8 @@ originalModule.getBoolInput = function (name: string, required?: boolean) {
         reviewBestPractices: true,
         enableLineByLineReview: true,
         enableFollowUpReview: true,
-        addCostToComments: false
+        addCostToComments: false,
+        includeRepoContext: true
     };
 
     const result = mapping[name] ?? false;

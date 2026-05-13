@@ -79,11 +79,17 @@ jobs:
       fileExtensions: ".js,.ts,.py,.tf,.yml,.yaml"
       fileExcludes: ""
       folderExcludes: "node_modules,dist,docs"
+      repoInstructionFiles: "AGENTS.md,.ai-review.md"
+      includeRepoContext: true
+      repoContextMaxTokens: "6000"
+      fileContextLines: "80"
       additionalPrompts: |
-        Focus on correctness, security, and maintainability.
+        Only flag genuine bugs, security vulnerabilities, or clear performance issues.
 ```
 
 Enable pipeline setting **Allow scripts to access OAuth token**.
+
+For repository-specific review guidance, add an `AGENTS.md` file to the target repository. The task reads matching instruction files from the repo root and changed-file parent folders, then sends those rules with lightweight project metadata and nearby source context.
 
 ## Local development and tests
 

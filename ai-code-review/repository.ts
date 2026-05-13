@@ -1,4 +1,6 @@
 import * as tl from "azure-pipelines-task-lib/task";
+import * as fs from "fs";
+import * as path from "path";
 import { SimpleGit, SimpleGitOptions, simpleGit } from "simple-git";
 import binaryExtensions from "./binaryExtensions";
 
@@ -35,10 +37,12 @@ export class Repository {
     };
 
     private readonly _repository: SimpleGit; // The SimpleGit instance that provides methods for interacting with the Git repository
+    private readonly _sourceRepoPath: string;
     constructor() {
         const sourceRepoPath = tl.getInput('sourceRepoPath', false) ?? '.';
+        this._sourceRepoPath = path.resolve(sourceRepoPath || '.');
         this.gitOptions = {
-            baseDir: sourceRepoPath,
+            baseDir: this._sourceRepoPath,
         };
         // Initialize the SimpleGit repository with the defined options
         this._repository = simpleGit(this.gitOptions);
@@ -51,6 +55,223 @@ export class Repository {
             'credential.helper',
             `!f() { echo username=oauth2; echo password=${tl.getVariable("System.AccessToken")}; }; f`
         );
+    }
+
+    private resolveRepoPath(repoRelativePath: string): string | null {
+        const normalized = repoRelativePath.replace(/^\/+/, '');
+        const resolvedPath = path.resolve(this._sourceRepoPath, normalized);
+        if (resolvedPath !== this._sourceRepoPath && !resolvedPath.startsWith(this._sourceRepoPath + path.sep)) {
+            return null;
+        }
+
+        return resolvedPath;
+    }
+
+    private readRepoFile(repoRelativePath: string, maxChars: number): string | null {
+        const resolvedPath = this.resolveRepoPath(repoRelativePath);
+        if (!resolvedPath || !fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+            return null;
+        }
+
+        const content = fs.readFileSync(resolvedPath, 'utf8');
+        if (content.length <= maxChars) {
+            return content;
+        }
+
+        return `${content.slice(0, maxChars).trimEnd()}\n\n[truncated]`;
+    }
+
+    private appendSection(sections: string[], title: string, content: string, remainingChars: { value: number }): void {
+        if (remainingChars.value <= 0 || !content.trim()) {
+            return;
+        }
+
+        const sectionPrefix = `\n\n### ${title}\n`;
+        const budgetForContent = Math.max(0, remainingChars.value - sectionPrefix.length);
+        if (budgetForContent <= 0) {
+            return;
+        }
+
+        const clippedContent = content.length > budgetForContent
+            ? `${content.slice(0, Math.max(0, budgetForContent - 14)).trimEnd()}\n[truncated]`
+            : content;
+
+        sections.push(`${sectionPrefix}${clippedContent.trimEnd()}`);
+        remainingChars.value -= sectionPrefix.length + clippedContent.length;
+    }
+
+    private getInstructionFileCandidates(fileName: string | undefined, instructionFileNames: string[]): string[] {
+        const normalizedFileName = fileName?.replace(/^\/+/, '') ?? '';
+        const candidates: string[] = [];
+        const seen = new Set<string>();
+
+        const directories: string[] = [''];
+        if (normalizedFileName) {
+            const directory = path.posix.dirname(normalizedFileName);
+            if (directory && directory !== '.') {
+                const parts = directory.split('/').filter(Boolean);
+                let current = '';
+                for (const part of parts) {
+                    current = current ? `${current}/${part}` : part;
+                    directories.push(current);
+                }
+            }
+        }
+
+        for (const directory of directories) {
+            for (const instructionFileName of instructionFileNames) {
+                const trimmedName = instructionFileName.trim();
+                if (!trimmedName) {
+                    continue;
+                }
+
+                const candidate = directory ? `${directory}/${trimmedName}` : trimmedName;
+                if (!seen.has(candidate)) {
+                    seen.add(candidate);
+                    candidates.push(candidate);
+                }
+            }
+        }
+
+        return candidates;
+    }
+
+    private findNearestProjectFile(fileName: string, extensions: string[]): string | null {
+        const normalizedFileName = fileName.replace(/^\/+/, '');
+        let directory = path.posix.dirname(normalizedFileName);
+        if (!directory || directory === '.') {
+            directory = '';
+        }
+
+        while (true) {
+            const resolvedDirectory = this.resolveRepoPath(directory);
+            if (resolvedDirectory && fs.existsSync(resolvedDirectory) && fs.statSync(resolvedDirectory).isDirectory()) {
+                const match = fs.readdirSync(resolvedDirectory)
+                    .find(entry => extensions.some(extension => entry.endsWith(extension)));
+                if (match) {
+                    return directory ? `${directory}/${match}` : match;
+                }
+            }
+
+            if (!directory) {
+                break;
+            }
+
+            const parent = path.posix.dirname(directory);
+            directory = parent === '.' ? '' : parent;
+        }
+
+        return null;
+    }
+
+    public GetRepositoryReviewContext(
+        fileName: string | undefined,
+        instructionFileNames: string[],
+        includeRepoMetadata: boolean,
+        maxChars: number
+    ): string {
+        const sections: string[] = [];
+        const remainingChars = { value: Math.max(0, maxChars) };
+        const included = new Set<string>();
+
+        for (const candidate of this.getInstructionFileCandidates(fileName, instructionFileNames)) {
+            const content = this.readRepoFile(candidate, remainingChars.value);
+            if (content) {
+                included.add(candidate);
+                this.appendSection(sections, `Repository instructions: ${candidate}`, content, remainingChars);
+            }
+        }
+
+        if (includeRepoMetadata && remainingChars.value > 0) {
+            const metadataFiles = [
+                'package.json',
+                'angular.json',
+                'nx.json',
+                'workspace.json',
+                'tsconfig.json',
+                'tsconfig.base.json',
+                'Directory.Build.props',
+                'Directory.Build.targets',
+                'global.json',
+                'NuGet.config'
+            ];
+
+            const rootFiles = fs.existsSync(this._sourceRepoPath)
+                ? fs.readdirSync(this._sourceRepoPath).filter(entry => entry.endsWith('.sln'))
+                : [];
+            metadataFiles.push(...rootFiles);
+
+            if (fileName) {
+                const nearestProject = this.findNearestProjectFile(fileName, ['.csproj', '.fsproj', '.vbproj']);
+                if (nearestProject) {
+                    metadataFiles.push(nearestProject);
+                }
+            }
+
+            for (const metadataFile of metadataFiles) {
+                if (included.has(metadataFile)) {
+                    continue;
+                }
+
+                const content = this.readRepoFile(metadataFile, Math.min(remainingChars.value, 6000));
+                if (content) {
+                    included.add(metadataFile);
+                    this.appendSection(sections, `Repository metadata: ${metadataFile}`, content, remainingChars);
+                }
+            }
+        }
+
+        return sections.join('').trim();
+    }
+
+    public GetCurrentFileContext(fileName: string, focusLineNumbers: number[], contextLines: number, maxChars: number): string {
+        const normalizedFileName = fileName.replace(/^\/+/, '');
+        const resolvedPath = this.resolveRepoPath(normalizedFileName);
+        if (!resolvedPath || !fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile() || maxChars <= 0) {
+            return '';
+        }
+
+        const content = fs.readFileSync(resolvedPath, 'utf8');
+        const lines = content.split(/\r?\n/);
+        const maxFullFileLines = 220;
+        if ((lines.length <= maxFullFileLines || focusLineNumbers.length === 0) && content.length <= maxChars) {
+            return lines
+                .map((line, index) => `${index + 1}: ${line}`)
+                .join('\n');
+        }
+
+        const ranges = focusLineNumbers
+            .filter(line => Number.isFinite(line) && line > 0)
+            .map(line => ({
+                start: Math.max(1, line - contextLines),
+                end: Math.min(lines.length, line + contextLines)
+            }))
+            .sort((a, b) => a.start - b.start);
+
+        const mergedRanges: { start: number; end: number }[] = [];
+        for (const range of ranges) {
+            const previous = mergedRanges[mergedRanges.length - 1];
+            if (previous && range.start <= previous.end + 1) {
+                previous.end = Math.max(previous.end, range.end);
+            } else {
+                mergedRanges.push({ ...range });
+            }
+        }
+
+        const snippets = mergedRanges.map(range => {
+            const snippet = lines
+                .slice(range.start - 1, range.end)
+                .map((line, index) => `${range.start + index}: ${line}`)
+                .join('\n');
+            return `Lines ${range.start}-${range.end}\n${snippet}`;
+        });
+
+        const result = snippets.join('\n\n---\n\n');
+        if (result.length <= maxChars) {
+            return result;
+        }
+
+        return `${result.slice(0, Math.max(0, maxChars - 14)).trimEnd()}\n[truncated]`;
     }
 
     /**

@@ -67,6 +67,14 @@
             "helpMarkDown": "Specify a comma-separated list of file extensions for which you want to perform a code review. This input helps narrow down the scope of the code review to specific file types.\n\n**Example:**\n```plaintext\n\".js,.ts,.css,.html\"\n```\n\nMake sure to provide the file extensions without spaces after the commas."
         },
         {
+            "name": "sourceRepoPath",
+            "type": "string",
+            "label": "Source Repository Path",
+            "defaultValue": ".",
+            "required": false,
+            "helpMarkDown": "Path to the checked-out pull request source repository. The task uses this to read diffs, repository instruction files, and lightweight project metadata."
+        },
+        {
             "name": "fileExcludes",
             "type": "string",
             "label": "Files to exclude",
@@ -88,7 +96,39 @@
             "label": "Additional Prompts",
             "defaultValue": "",
             "required": false,
-            "helpMarkDown": "Specify additional Open AI prompt to enhance the code review process.\n\n- This prompt will be used in conjunction with the main code review prompts.\n\n**Example:**\n```plaintext\nFix variable naming, Ensure consistent indentation, Review error handling approach\n```"
+            "helpMarkDown": "Optional markdown guidance to enhance the code review process. Prefer repository-local instruction files such as `AGENTS.md` for stable project rules."
+        },
+        {
+            "name": "repoInstructionFiles",
+            "type": "string",
+            "label": "Repository Instruction Files",
+            "defaultValue": "AGENTS.md,.ai-review.md",
+            "required": false,
+            "helpMarkDown": "Comma-separated instruction filenames to read from the repository root and changed-file parent folders. Use this for repo-specific review rules."
+        },
+        {
+            "name": "includeRepoContext",
+            "type": "boolean",
+            "label": "Include Repository Context",
+            "defaultValue": true,
+            "required": false,
+            "helpMarkDown": "Include repository instruction files, lightweight project metadata, and changed-file source context in model prompts."
+        },
+        {
+            "name": "repoContextMaxTokens",
+            "type": "string",
+            "label": "Repository Context Token Budget",
+            "defaultValue": "6000",
+            "required": false,
+            "helpMarkDown": "Approximate maximum prompt-token budget for repository context before the diff is added."
+        },
+        {
+            "name": "fileContextLines",
+            "type": "string",
+            "label": "Changed File Context Lines",
+            "defaultValue": "80",
+            "required": false,
+            "helpMarkDown": "Number of surrounding source lines to include around changed lines when a file is too large to include fully."
         },
         {
             "name": "promptTokensPricePerMillionTokens",
