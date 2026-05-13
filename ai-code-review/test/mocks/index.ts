@@ -20,11 +20,17 @@ export class MockManager {
                 usage: { prompt_tokens: 100, completion_tokens: 50 }
             };
 
-        vi.mock('openai', () => ({
+        vi.doMock('openai', () => ({
             AzureOpenAI: vi.fn().mockImplementation(() => ({
                 chat: {
                     completions: {
-                        create: vi.fn().mockResolvedValue(mockResponse)
+                        create: vi.fn().mockImplementation(async () => {
+                            if (config.mockOpenAIError) {
+                                throw new Error('OpenAI API Error');
+                            }
+
+                            return mockResponse;
+                        })
                     }
                 }
             }))
@@ -37,10 +43,10 @@ export class MockManager {
             return;
         }
 
-        vi.mock('node-fetch', () => {
+        vi.doMock('node-fetch', () => {
             const fs = require('fs');
             const path = require('path');
-            const FIXTURE_DIR = path.resolve(__dirname, 'fixtures');
+            const FIXTURE_DIR = path.resolve(__dirname, '..', 'fixtures');
 
             const tryLoadFixture = (name: string) => {
                 const p = path.join(FIXTURE_DIR, name);
@@ -61,18 +67,26 @@ export class MockManager {
                 // PR details
                 if (url.includes('/pullRequests/') && url.match(/pullRequests\/\d+\?/)) {
                     const fx = tryLoadFixture('pr-details.json');
-                    if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx) };
+                    if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx), text: vi.fn().mockResolvedValue(JSON.stringify(fx)) };
                     return { ok: true, json: vi.fn().mockResolvedValue({
                         id: Number(process.env.System_PullRequest_PullRequestId) || 1,
                         iteration: { id: 1 }
-                    }) };
+                    }), text: vi.fn().mockResolvedValue('{}') };
                 }
 
                 // Iterations list
                 if (url.includes('/iterations') && url.indexOf('/changes') === -1) {
+                    if (process.env['TEST_ITERATION_COUNT'] === '1') {
+                        return {
+                            ok: true,
+                            json: vi.fn().mockResolvedValue({ value: [{ id: 1, changes: [] }] }),
+                            text: vi.fn().mockResolvedValue('{"value":[{"id":1,"changes":[]}]}')
+                        };
+                    }
+
                     const fx = tryLoadFixture('iterations.json');
-                    if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx) };
-                    return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }) };
+                    if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx), text: vi.fn().mockResolvedValue(JSON.stringify(fx)) };
+                    return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }), text: vi.fn().mockResolvedValue('{"value":[]}') };
                 }
 
                 // Iteration changes
@@ -81,16 +95,9 @@ export class MockManager {
                     if (m) {
                         const id = m[1];
                         const fx = tryLoadFixture(`iteration-${id}-changes.json`);
-                        if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx) };
+                        if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx), text: vi.fn().mockResolvedValue(JSON.stringify(fx)) };
                     }
-                    return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }) };
-                }
-
-                // Threads listing
-                if (url.includes('/threads')) {
-                    const fx = tryLoadFixture('threads.json');
-                    if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx) };
-                    return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }) };
+                    return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }), text: vi.fn().mockResolvedValue('{"value":[]}') };
                 }
 
                 // Comments for specific thread
@@ -98,12 +105,27 @@ export class MockManager {
                 if (threadMatch) {
                     const tid = threadMatch[1];
                     const fx = tryLoadFixture(`comments-thread-${tid}.json`);
-                    if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx) };
-                    return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }) };
+                    if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx), text: vi.fn().mockResolvedValue(JSON.stringify(fx)) };
+                    return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }), text: vi.fn().mockResolvedValue('{"value":[]}') };
+                }
+
+                // Threads listing / creation
+                if (url.includes('/threads')) {
+                    if (init?.method === 'POST') {
+                        return {
+                            ok: true,
+                            json: vi.fn().mockResolvedValue({ id: 999, comments: [{ id: 1000 }] }),
+                            text: vi.fn().mockResolvedValue('{"id":999,"comments":[{"id":1000}]}')
+                        };
+                    }
+
+                    const fx = tryLoadFixture('threads.json');
+                    if (fx) return { ok: true, json: vi.fn().mockResolvedValue(fx), text: vi.fn().mockResolvedValue(JSON.stringify(fx)) };
+                    return { ok: true, json: vi.fn().mockResolvedValue({ value: [] }), text: vi.fn().mockResolvedValue('{"value":[]}') };
                 }
 
                 // Default fallback
-                return { ok: true, json: vi.fn().mockResolvedValue({ id: 1, comments: [] }) };
+                return { ok: true, json: vi.fn().mockResolvedValue({ id: 1, comments: [] }), text: vi.fn().mockResolvedValue('{"id":1,"comments":[]}') };
             });
 
             return { default: mockFetch };
@@ -113,5 +135,7 @@ export class MockManager {
     static resetMocks() {
         vi.clearAllMocks();
         vi.resetModules();
+        vi.unmock('openai');
+        vi.unmock('node-fetch');
     }
 }

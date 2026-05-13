@@ -149,14 +149,24 @@ export class Main {
         }
 
         // Retrieve necessary inputs for Azure OpenAI configuration
-        const extensionVersion = '4.0.13';
+        const extensionVersion = '5.0.0';
         const endpointUrl = tl.getInput('azureOpenAiDeploymentEndpointUrl', true)!;
         const apiKey = tl.getInput('azureOpenAiApiKey', true)!;
         const apiVersion = tl.getInput('azureOpenAiApiVersion', true)!;
         const fileExtensions = tl.getInput('fileExtensions', false);
         const filesToExclude = tl.getInput('fileExcludes', false);
         const foldersToExclude = tl.getInput('folderExcludes', false);
-        const additionalPrompts = tl.getInput('additionalPrompts', false)?.split(','); // Split additional prompts by comma
+        const additionalPrompts = (tl.getInput('additionalPrompts', false) ?? '').trim();
+        const repoInstructionFiles = (tl.getInput('repoInstructionFiles', false) || 'AGENTS.md,.ai-review.md')
+            .split(',')
+            .map(fileName => fileName.trim())
+            .filter(Boolean);
+        const includeRepoContextRaw = tl.getInput('includeRepoContext', false);
+        const includeRepoContext = includeRepoContextRaw === undefined || includeRepoContextRaw === ''
+            ? true
+            : tl.getBoolInput('includeRepoContext', false);
+        const repoContextMaxTokens = parsePositiveIntInput('repoContextMaxTokens', 6000);
+        const fileContextLines = parsePositiveIntInput('fileContextLines', 80);
         const promptTokensPricePerMillionTokens = parseFloat(tl.getInput('promptTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for prompts
         const completionTokensPricePerMillionTokens = parseFloat(tl.getInput('completionTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for completions
         const maxTokens = parseInt(tl.getInput('maxTokens', false) ?? '16384'); // Maximum tokens
@@ -221,6 +231,19 @@ export class Main {
             return false;
         }
 
+        function parsePositiveIntInput(name: string, fallback: number): number {
+            const value = parseInt(tl.getInput(name, false) ?? '', 10);
+            return Number.isFinite(value) && value > 0 ? value : fallback;
+        }
+
+        function tokenBudgetToCharacterBudget(tokenBudget: number): number {
+            if (!Number.isFinite(tokenBudget) || tokenBudget <= 0) {
+                return 0;
+            }
+
+            return tokenBudget * 4;
+        }
+
         // Initialize Azure OpenAI client
         const client = new AzureOpenAI({
             endpoint: endpointUrl,
@@ -243,6 +266,7 @@ export class Main {
         // Instantiate Repository and PullRequest objects
         this._repository = new Repository();
         this._pullRequest = new PullRequest();
+        const repoContextCharacterBudget = tokenBudgetToCharacterBudget(repoContextMaxTokens);
 
         // Get the list of changed files to review
         let filesToReview = await this._repository.GetChangedFiles(fileExtensions, filesToExclude, foldersToExclude);
@@ -340,6 +364,15 @@ export class Main {
             enableLineByLineReview
         );
 
+        const summaryReviewContext = includeRepoContext
+            ? this._repository.GetRepositoryReviewContext(undefined, repoInstructionFiles, true, repoContextCharacterBudget)
+            : '';
+        if (summaryReviewContext) {
+            console.info(`Loaded repository review context for summary (${summaryReviewContext.length} chars).`);
+        } else {
+            console.info(`No repository review context found for summary.`);
+        }
+
         // Clear existing comments based on mode
         if (mode === 'first') {
             if (overwriteComments) {
@@ -388,7 +421,7 @@ export class Main {
                 return;
             }
             try {
-                summaryResult = await this._chatCompletion.GenerateSummary(fullNumberedDiff, 'Full Enhanced Diff');
+                summaryResult = await this._chatCompletion.GenerateSummary(fullNumberedDiff, 'Full Enhanced Diff', summaryReviewContext);
                 promptTokensTotal += summaryResult.promptTokens;
                 completionTokensTotal += summaryResult.completionTokens;
             } catch (error) {
@@ -419,7 +452,7 @@ export class Main {
                 return;
             }
             try {
-                summaryResult = await this._chatCompletion.GenerateIncrementalSummary(incrementalNumberedDiff, previousSummaryContent, 'Incremental Changes');
+                summaryResult = await this._chatCompletion.GenerateIncrementalSummary(incrementalNumberedDiff, previousSummaryContent, 'Incremental Changes', summaryReviewContext);
                 promptTokensTotal += summaryResult.promptTokens;
                 completionTokensTotal += summaryResult.completionTokens;
             } catch (error) {
@@ -474,10 +507,23 @@ export class Main {
 
                     // Use the numbered diff for better AI analysis
                     const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
-                    const changedLineNumbers = new Set<number>([
-                        ...enhancedDiff.addedLines.map(line => line.lineNumber),
-                        ...enhancedDiff.removedLines.map(line => line.lineNumber)
-                    ]);
+                    const changedLineNumbers = new Set<number>(
+                        enhancedDiff.addedLines.map(line => line.lineNumber)
+                    );
+                    const repositoryContextForFile = includeRepoContext
+                        ? this._repository.GetRepositoryReviewContext(fileToReview, repoInstructionFiles, true, Math.floor(repoContextCharacterBudget * 0.65))
+                        : '';
+                    const currentFileContext = includeRepoContext
+                        ? this._repository.GetCurrentFileContext(fileToReview, Array.from(changedLineNumbers), fileContextLines, Math.floor(repoContextCharacterBudget * 0.35))
+                        : '';
+                    const fileReviewContextParts = [
+                        repositoryContextForFile,
+                        currentFileContext ? `### Current file context: ${fileToReview}\n${currentFileContext}` : ''
+                    ].filter(part => part.trim().length > 0);
+                    const fileReviewContext = fileReviewContextParts.join('\n\n');
+                    if (fileReviewContext) {
+                        console.info(`Loaded repository review context for ${fileToReview} (${fileReviewContext.length} chars).`);
+                    }
 
                     // FOLLOW-UP mode: run follow-up early when there is prior AI feedback
                     if (mode === 'followup' && enableFollowUpReview) {
@@ -522,7 +568,7 @@ export class Main {
                                     };
                                 });
 
-                                const followUp = await this._chatCompletion.PerformFollowUpReview(priorThreadsStructured, numberedDiffText, fileToReview);
+                                const followUp = await this._chatCompletion.PerformFollowUpReview(priorThreadsStructured, numberedDiffText, fileToReview, fileReviewContext);
                                 promptTokensTotal += followUp.promptTokens;
                                 completionTokensTotal += followUp.completionTokens;
 
@@ -581,7 +627,8 @@ export class Main {
                     console.info(`Processing line-by-line review for file: ${fileToReview}`);
                     const lineReviewResult = await this._chatCompletion.PerformLineByLineReview(
                         numberedDiffText,
-                        fileToReview
+                        fileToReview,
+                        fileReviewContext
                     );
                     promptTokensTotal += lineReviewResult.promptTokens;
                     completionTokensTotal += lineReviewResult.completionTokens;
@@ -698,8 +745,10 @@ export class Main {
     }
 }
 
-Main.Main().catch((error) => {
-    const message = error instanceof Error ? (error.stack || error.message) : String(error);
-    console.error(`Unhandled error during AI code review task execution: ${message}`);
-    tl.setResult(tl.TaskResult.Failed, `Unhandled error during AI code review task execution: ${message}`);
-});
+if (require.main === module) {
+    Main.Main().catch((error) => {
+        const message = error instanceof Error ? (error.stack || error.message) : String(error);
+        console.error(`Unhandled error during AI code review task execution: ${message}`);
+        tl.setResult(tl.TaskResult.Failed, `Unhandled error during AI code review task execution: ${message}`);
+    });
+}

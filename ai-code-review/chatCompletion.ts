@@ -6,6 +6,7 @@ import { z } from 'zod';
 // Type alias for file priority levels
 type FilePriority = 'HIGH' | 'MEDIUM' | 'LOW';
 type ReasoningEffort = 'low' | 'medium' | 'high';
+type AdditionalPromptsInput = string | string[];
 
 // Interface for file priority information
 interface FilePriorityInfo {
@@ -74,7 +75,7 @@ export class ChatCompletion {
         checkForBugs: boolean = false, // Flag to check for bugs in the code
         checkForPerformance: boolean = false, // Flag to check for performance issues
         checkForBestPractices: boolean = false, // Flag to check for adherence to best practices
-        additionalPrompts: string[] = [], // Array for any additional prompts to include
+        additionalPrompts: AdditionalPromptsInput = [], // Additional repo/team guidance to include
         private readonly _maxTokens: number = 16384, // Maximum tokens allowed for a request
         modelTop_p: number = 1.0, // Model Top_p
         modelTemperature: number = 1.0, // Model Temperature
@@ -105,12 +106,16 @@ export class ChatCompletion {
         
         This format provides exact line numbers for precise commenting and analysis.`;
 
+        const additionalPromptText = Array.isArray(additionalPrompts)
+            ? additionalPrompts.map(str => str.trim()).filter(Boolean).map(str => `- ${str}`).join('\n')
+            : additionalPrompts.trim();
+
         // Create shared review criteria that both functions will use
     this.baseReviewCriteria = `Focus on the following areas:
     ${checkForBugs ? '- If there are any bugs, highlight them' : ''}
     ${checkForPerformance ? '- If there are major performance problems, highlight them' : ''}
     ${checkForBestPractices ? '- Provide details on missed use of best-practices' : ''}
-    ${additionalPrompts.length > 0 ? additionalPrompts.map(str => `- ${str}`).join('\n') : ''}
+    ${additionalPromptText ? `\nAdditional review guidance:\n${additionalPromptText}` : ''}
         
     Guidelines:
     - Do not highlight minor issues and nitpicks
@@ -219,6 +224,19 @@ export class ChatCompletion {
         NOTE: Files marked as HIGH priority will be automatically sent for detailed line-by-line review to provide specific, actionable feedback on critical issues.
         `;
         }
+    }
+
+    private buildUserContent(primaryLabel: string, primaryContent: string, reviewContext?: string): string {
+        const trimmedContext = reviewContext?.trim();
+        if (!trimmedContext) {
+            return primaryContent;
+        }
+
+        return `REPOSITORY REVIEW CONTEXT:
+${trimmedContext}
+
+${primaryLabel}:
+${primaryContent}`;
     }
 
     private doesMessageExceedTokenLimit(message: string, tokenLimit: number): boolean {
@@ -435,9 +453,10 @@ Rules:
         return null;
     }
 
-    public async GenerateSummary(diff: string, fileName: string): Promise<{ summary: string, filePriorities: FilePriorityInfo[], promptTokens: number, completionTokens: number }> {
+    public async GenerateSummary(diff: string, fileName: string, reviewContext?: string): Promise<{ summary: string, filePriorities: FilePriorityInfo[], promptTokens: number, completionTokens: number }> {
+        const userContent = this.buildUserContent('NUMBERED DIFF', diff, reviewContext);
         // Check token limits before processing
-        if (this.doesMessageExceedTokenLimit(diff + this.summarySystemPrompt, this._maxTokens)) {
+        if (this.doesMessageExceedTokenLimit(userContent + this.summarySystemPrompt, this._maxTokens)) {
             tl.warning(`Unable to generate summary for ${fileName} as it exceeds token limits.`);
             return { summary: '', filePriorities: [], promptTokens: 0, completionTokens: 0 };
         }
@@ -449,7 +468,7 @@ Rules:
             },
             {
                 role: 'user',
-                content: diff
+                content: userContent
             }
         ], { jsonMode: true });
 
@@ -481,7 +500,8 @@ Rules:
     public async GenerateIncrementalSummary(
         incrementalDiff: string,
         previousSummary: string | null,
-        label: string = 'Changes Since Last Iteration'
+        label: string = 'Changes Since Last Iteration',
+        reviewContext?: string
     ): Promise<{ summary: string, filePriorities: FilePriorityInfo[], promptTokens: number, completionTokens: number }> {
         const incrementalSummaryInstructions = this.enableLineByLineReview
             ? `Because detailed line-by-line review is enabled, keep the follow-up summary very short and focused on deltas:
@@ -512,7 +532,8 @@ Rules:
         Important: Never return the literal text NO_COMMENT. If there are no new concerns, write a short note like "No new concerns; changes look good" and briefly summarize the delta.
         Each filePriorities item MUST be an object with fileName and priority fields. Never return plain strings inside filePriorities. If unsure, return an empty array.`;
 
-        const userContent = `PREVIOUS AI SUMMARY (if any):\n${previousSummary ?? '(none)'}\n\nINCREMENTAL NUMBERED DIFF (${label}):\n${incrementalDiff}`;
+        const incrementalContent = `PREVIOUS AI SUMMARY (if any):\n${previousSummary ?? '(none)'}\n\nINCREMENTAL NUMBERED DIFF (${label}):\n${incrementalDiff}`;
+        const userContent = this.buildUserContent('FOLLOW-UP INPUT', incrementalContent, reviewContext);
 
         if (this.doesMessageExceedTokenLimit(userContent + incrementalSystemPrompt, this._maxTokens)) {
             tl.warning(`Unable to generate incremental summary as it exceeds token limits.`);
@@ -545,9 +566,10 @@ Rules:
         };
     }
 
-    public async PerformLineByLineReview(diff: string, fileName: string): Promise<{ comments: { fileName: string, startLine: number, endLine: number, comment: string }[], promptTokens: number, completionTokens: number }> {
+    public async PerformLineByLineReview(diff: string, fileName: string, reviewContext?: string): Promise<{ comments: { fileName: string, startLine: number, endLine: number, comment: string }[], promptTokens: number, completionTokens: number }> {
+        const userContent = this.buildUserContent(`NUMBERED DIFF for ${fileName}`, diff, reviewContext);
         // Check token limits before processing
-        if (this.doesMessageExceedTokenLimit(diff + this.lineReviewSystemPrompt, this._maxTokens)) {
+        if (this.doesMessageExceedTokenLimit(userContent + this.lineReviewSystemPrompt, this._maxTokens)) {
             tl.warning(`Unable to perform line-by-line review for ${fileName} as it exceeds token limits.`);
             return { comments: [], promptTokens: 0, completionTokens: 0 };
         }
@@ -559,7 +581,7 @@ Rules:
             },
             {
                 role: 'user',
-                content: diff
+                content: userContent
             }
         ], { jsonMode: true });
 
@@ -863,7 +885,8 @@ Rules:
     public async PerformFollowUpReview(
         previousThreads: { threadId: number; startLine?: number; endLine?: number; comments: string[] }[],
         numberedDiffText: string,
-        fileName: string
+        fileName: string,
+        reviewContext?: string
     ): Promise<{
         acknowledgements: { threadId: number; message: string }[];
         resolvedThreadIds: number[];
@@ -908,7 +931,8 @@ Rules:
         `;
 
         const priorThreadsJson = JSON.stringify(previousThreads, null, 2);
-        const userContent = `PRIOR AI THREADS (JSON):\n${priorThreadsJson}\n\nLATEST NUMBERED DIFF for ${fileName}:\n${numberedDiffText}`;
+        const followUpInput = `PRIOR AI THREADS (JSON):\n${priorThreadsJson}\n\nLATEST NUMBERED DIFF for ${fileName}:\n${numberedDiffText}`;
+        const userContent = this.buildUserContent('FOLLOW-UP INPUT', followUpInput, reviewContext);
 
         if (this.doesMessageExceedTokenLimit(userContent + followUpSystemPrompt, this._maxTokens)) {
             tl.warning(`Unable to perform follow-up review for ${fileName} as it exceeds token limits.`);
