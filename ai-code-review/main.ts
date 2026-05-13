@@ -745,7 +745,7 @@ export class Main {
     }
 }
 
-if (require.main === module) {
+if ((require as any).main === module) {
     Main.Main().catch((error) => {
         const message = error instanceof Error ? (error.stack || error.message) : String(error);
         console.error(`Unhandled error during AI code review task execution: ${message}`);
