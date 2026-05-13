@@ -161,12 +161,12 @@ export class Main {
             .split(',')
             .map(fileName => fileName.trim())
             .filter(Boolean);
-        const includeRepoContextInput = tl.getInput('includeRepoContext', false);
-        const includeRepoContext = includeRepoContextInput !== undefined
-            ? tl.getBoolInput('includeRepoContext', false)
-            : true;
-        const repoContextMaxTokens = parseInt(tl.getInput('repoContextMaxTokens', false) ?? '6000');
-        const fileContextLines = parseInt(tl.getInput('fileContextLines', false) ?? '80');
+        const includeRepoContextRaw = tl.getInput('includeRepoContext', false);
+        const includeRepoContext = includeRepoContextRaw === undefined || includeRepoContextRaw === ''
+            ? true
+            : tl.getBoolInput('includeRepoContext', false);
+        const repoContextMaxTokens = parsePositiveIntInput('repoContextMaxTokens', 6000);
+        const fileContextLines = parsePositiveIntInput('fileContextLines', 80);
         const promptTokensPricePerMillionTokens = parseFloat(tl.getInput('promptTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for prompts
         const completionTokensPricePerMillionTokens = parseFloat(tl.getInput('completionTokensPricePerMillionTokens', false) ?? '0.'); // Cost per million tokens for completions
         const maxTokens = parseInt(tl.getInput('maxTokens', false) ?? '16384'); // Maximum tokens
@@ -229,6 +229,11 @@ export class Main {
             }
 
             return false;
+        }
+
+        function parsePositiveIntInput(name: string, fallback: number): number {
+            const value = parseInt(tl.getInput(name, false) ?? '', 10);
+            return Number.isFinite(value) && value > 0 ? value : fallback;
         }
 
         function tokenBudgetToCharacterBudget(tokenBudget: number): number {
@@ -359,12 +364,9 @@ export class Main {
             enableLineByLineReview
         );
 
-        const summaryReviewContext = this._repository.GetRepositoryReviewContext(
-            undefined,
-            repoInstructionFiles,
-            includeRepoContext,
-            repoContextCharacterBudget
-        );
+        const summaryReviewContext = includeRepoContext
+            ? this._repository.GetRepositoryReviewContext(undefined, repoInstructionFiles, true, repoContextCharacterBudget)
+            : '';
         if (summaryReviewContext) {
             console.info(`Loaded repository review context for summary (${summaryReviewContext.length} chars).`);
         } else {
@@ -505,22 +507,15 @@ export class Main {
 
                     // Use the numbered diff for better AI analysis
                     const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
-                    const changedLineNumbers = new Set<number>([
-                        ...enhancedDiff.addedLines.map(line => line.lineNumber),
-                        ...enhancedDiff.removedLines.map(line => line.lineNumber)
-                    ]);
-                    const repositoryContextForFile = this._repository.GetRepositoryReviewContext(
-                        fileToReview,
-                        repoInstructionFiles,
-                        includeRepoContext,
-                        Math.floor(repoContextCharacterBudget * 0.65)
+                    const changedLineNumbers = new Set<number>(
+                        enhancedDiff.addedLines.map(line => line.lineNumber)
                     );
-                    const currentFileContext = this._repository.GetCurrentFileContext(
-                        fileToReview,
-                        Array.from(changedLineNumbers),
-                        fileContextLines,
-                        Math.floor(repoContextCharacterBudget * 0.35)
-                    );
+                    const repositoryContextForFile = includeRepoContext
+                        ? this._repository.GetRepositoryReviewContext(fileToReview, repoInstructionFiles, true, Math.floor(repoContextCharacterBudget * 0.65))
+                        : '';
+                    const currentFileContext = includeRepoContext
+                        ? this._repository.GetCurrentFileContext(fileToReview, Array.from(changedLineNumbers), fileContextLines, Math.floor(repoContextCharacterBudget * 0.35))
+                        : '';
                     const fileReviewContextParts = [
                         repositoryContextForFile,
                         currentFileContext ? `### Current file context: ${fileToReview}\n${currentFileContext}` : ''

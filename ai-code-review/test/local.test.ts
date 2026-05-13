@@ -109,7 +109,7 @@ describe('AI Code Review - Local Tests', () => {
             expect(result.excludedFiles).toContain('config.ts');
         });
 
-        it('should handle large diffs with chunking', async () => {
+        it('should include repository context during review', async () => {
             const runner = new TestRunner();
             runners.push(runner);
 

@@ -239,6 +239,9 @@ export class TestRunner {
         ].join('\n'));
         fs.writeFileSync(path.join(repoPath, 'src', 'config.ts'), 'export const value = 2;\n');
 
+        runGit(['add', '.']);
+        runGit(['commit', '-m', 'feature changes']);
+
         return repoPath;
     }
 

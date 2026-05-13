@@ -78,7 +78,8 @@ export class Repository {
             return content;
         }
 
-        return `${content.slice(0, maxChars).trimEnd()}\n\n[truncated]`;
+        const suffix = '\n\n[truncated]';
+        return `${content.slice(0, Math.max(0, maxChars - suffix.length)).trimEnd()}${suffix}`;
     }
 
     private appendSection(sections: string[], title: string, content: string, remainingChars: { value: number }): void {
@@ -92,8 +93,9 @@ export class Repository {
             return;
         }
 
+        const truncationSuffix = '\n[truncated]';
         const clippedContent = content.length > budgetForContent
-            ? `${content.slice(0, Math.max(0, budgetForContent - 14)).trimEnd()}\n[truncated]`
+            ? `${content.slice(0, Math.max(0, budgetForContent - truncationSuffix.length)).trimEnd()}${truncationSuffix}`
             : content;
 
         sections.push(`${sectionPrefix}${clippedContent.trimEnd()}`);
@@ -234,7 +236,20 @@ export class Repository {
         const content = fs.readFileSync(resolvedPath, 'utf8');
         const lines = content.split(/\r?\n/);
         const maxFullFileLines = 220;
-        if ((lines.length <= maxFullFileLines || focusLineNumbers.length === 0) && content.length <= maxChars) {
+
+        if (focusLineNumbers.length === 0) {
+            const numbered = lines.map((line, index) => `${index + 1}: ${line}`).join('\n');
+            if (numbered.length <= maxChars) {
+                return numbered;
+            }
+            const truncated = lines.slice(0, maxFullFileLines).map((line, index) => `${index + 1}: ${line}`).join('\n');
+            const truncSuffix = '\n[truncated]';
+            return truncated.length <= maxChars
+                ? truncated
+                : `${truncated.slice(0, Math.max(0, maxChars - truncSuffix.length)).trimEnd()}${truncSuffix}`;
+        }
+
+        if (lines.length <= maxFullFileLines && content.length <= maxChars) {
             return lines
                 .map((line, index) => `${index + 1}: ${line}`)
                 .join('\n');
@@ -271,7 +286,8 @@ export class Repository {
             return result;
         }
 
-        return `${result.slice(0, Math.max(0, maxChars - 14)).trimEnd()}\n[truncated]`;
+        const resultTruncSuffix = '\n[truncated]';
+        return `${result.slice(0, Math.max(0, maxChars - resultTruncSuffix.length)).trimEnd()}${resultTruncSuffix}`;
     }
 
     /**
