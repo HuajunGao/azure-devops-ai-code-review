@@ -1,5 +1,8 @@
 trigger:
-- main
+  batch: true
+  branches:
+    include:
+    - main
 
 pool:
   vmImage: 'ubuntu-latest'
@@ -105,11 +108,13 @@ steps:
   displayName: 'Publish VSIX package'
 
 - script: |
-    max_attempts=5
+    max_attempts=8
     attempt=1
+    publish_log="$(Agent.TempDirectory)/tfx-publish.log"
 
     while [ "$attempt" -le "$max_attempts" ]; do
       echo "Publishing extension to Marketplace (attempt $attempt/$max_attempts)..."
+      rm -f "$publish_log"
 
       set +e
       npx tfx-cli extension publish \
@@ -117,7 +122,7 @@ steps:
         --publisher $(Publisher) \
         --vsix *.vsix \
         --bypass-scope-check \
-        --bypass-validation 2>&1 | tee /tmp/tfx-publish.log
+        --bypass-validation 2>&1 | tee "$publish_log"
       publish_exit=${PIPESTATUS[0]}
       set -e
 
@@ -125,7 +130,7 @@ steps:
         exit 0
       fi
 
-      if ! grep -Eq "RequestBlockedException|resource 'Concurrency'|Rate limits" /tmp/tfx-publish.log; then
+      if ! sed 's/\xEF\xBB\xBF//g' "$publish_log" | grep -Eq "RequestBlockedException|resource 'Concurrency'|Rate limits"; then
         echo "Marketplace publish failed with a non-retryable error."
         exit "$publish_exit"
       fi
@@ -135,7 +140,7 @@ steps:
         exit "$publish_exit"
       fi
 
-      sleep_seconds=$((attempt * 30))
+      sleep_seconds=$((attempt * 90))
       echo "Marketplace publish was rate limited. Retrying in ${sleep_seconds}s..."
       sleep "$sleep_seconds"
       attempt=$((attempt + 1))
