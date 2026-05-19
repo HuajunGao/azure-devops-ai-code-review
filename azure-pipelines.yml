@@ -130,8 +130,15 @@ steps:
         exit 0
       fi
 
-      if ! sed 's/\xEF\xBB\xBF//g' "$publish_log" | grep -Eq "RequestBlockedException|resource 'Concurrency'|Rate limits"; then
+      echo "--- Raw publish output (hex dump of first 500 bytes) ---"
+      xxd "$publish_log" | head -32
+      echo "--- End hex dump ---"
+
+      if ! sed 's/\xEF\xBB\xBF//g' "$publish_log" | tr -d '\r' | grep -Eq "RequestBlockedException|resource 'Concurrency'|Rate limits|Azure DevOps Services Unavailable|services aren't available|Please check back soon|401|Unauthorized|Access Denied"; then
         echo "Marketplace publish failed with a non-retryable error."
+        echo "--- Full publish log ---"
+        cat "$publish_log"
+        echo "--- End full log ---"
         exit "$publish_exit"
       fi
 
