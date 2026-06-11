@@ -66,7 +66,10 @@ export class TestRunner {
             'TEST_TASK_RESULT_MESSAGE',
             'TEST_FILE_EXTENSIONS',
             'TEST_FILE_EXCLUDES',
-            'TEST_ITERATION_COUNT'
+            'TEST_ITERATION_COUNT',
+            'TEST_REVIEW_ENGINE',
+            'TEST_OCR_COMMAND',
+            'TEST_OCR_RESULT'
         ];
 
         envVars.forEach(key => {
@@ -168,7 +171,10 @@ export class TestRunner {
             'TEST_TASK_RESULT_MESSAGE': undefined,
             'TEST_FILE_EXTENSIONS': config.fileExtensions,
             'TEST_FILE_EXCLUDES': config.fileExcludes,
-            'TEST_ITERATION_COUNT': undefined
+            'TEST_ITERATION_COUNT': undefined,
+            'TEST_REVIEW_ENGINE': config.envOverrides?.TEST_REVIEW_ENGINE,
+            'TEST_OCR_COMMAND': config.envOverrides?.TEST_OCR_COMMAND,
+            'TEST_OCR_RESULT': config.envOverrides?.TEST_OCR_RESULT
         };
 
         // Apply defaults

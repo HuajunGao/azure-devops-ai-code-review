@@ -1,0 +1,37 @@
+{
+  "status": "success",
+  "summary": {
+    "files_reviewed": 1,
+    "comments": 3,
+    "total_tokens": 10210,
+    "input_tokens": 7558,
+    "output_tokens": 2652,
+    "elapsed": "31s"
+  },
+  "comments": [
+    {
+      "path": "userService.ts",
+      "content": "Avoid using `any` for the cache value. `any` disables TypeScript checks and can hide bugs (e.g., assuming `email` exists). Use a properly typed User shape or a narrower type (at least `{ email?: string }`). If a shared `User` type exists in the codebase, use it here instead.",
+      "suggestion_code": "    // Prefer a proper User type instead of `any`. Replace with your project's User type if available.\n    private cache = new Map\u003cstring, { email?: string }\u003e();",
+      "existing_code": "    private cache = new Map\u003cstring, any\u003e();",
+      "start_line": 4,
+      "end_line": 4
+    },
+    {
+      "path": "userService.ts",
+      "content": "Potential null/undefined and type-safety issue: getUser may return undefined or a user object without an `email` property. Calling `toLowerCase()` directly can throw. Also consider adding error handling or returning null when user/email is missing to make caller behavior explicit.",
+      "suggestion_code": "    async getUserEmail(id: string): Promise\u003cstring | null\u003e {\n        const user = await this.getUser(id);\n        if (!user || typeof user.email !== 'string') {\n            // Decide whether to throw or return null; returning null makes function safe for callers.\n            return null;\n        }\n        return user.email.toLowerCase();\n    }",
+      "existing_code": "    async getUserEmail(id: string) {\n        const user = await this.getUser(id);\n        return user.email.toLowerCase();\n    }",
+      "start_line": 13,
+      "end_line": 16
+    },
+    {
+      "path": "userService.ts",
+      "content": "SQL injection and performance issues: building DELETE queries by interpolating `id` is unsafe and may break for string ids (missing quotes). Also executing one DELETE per id is inefficient. Use a single parameterized query with placeholders (or `IN` clause) and then update the cache. Use your Database API's parameter binding (`?` shown below as an example). Consider wrapping in a transaction if needed.",
+      "suggestion_code": "    async deleteUsers(ids: string[]) {\n        if (!ids || ids.length === 0) return;\n        // Use parameterized placeholders to avoid SQL injection. Adjust placeholders to match your DB API (e.g. ? or $1..$n).\n        const placeholders = ids.map(() =\u003e '?').join(', ');\n        await this.db.query(`DELETE FROM users WHERE id IN (${placeholders})`, ids);\n        ids.forEach(id =\u003e this.cache.delete(id));\n    }",
+      "existing_code": "    async deleteUsers(ids: string[]) {\n        for (const id of ids) {\n            await this.db.query(`DELETE FROM users WHERE id = ${id}`);\n            this.cache.delete(id);\n        }\n    }",
+      "start_line": 18,
+      "end_line": 23
+    }
+  ]
+}

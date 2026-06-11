@@ -89,6 +89,18 @@ jobs:
 
 Enable pipeline setting **Allow scripts to access OAuth token**.
 
+To use the OCR-backed review path, install the [`ocr` CLI](https://github.com/alibaba/open-code-review) (`npm install -g @alibaba-group/open-code-review`) on the agent and switch the task input:
+
+```yaml
+      reviewEngine: ocr
+      ocrCommand: ocr
+```
+
+In OCR mode, the extension still posts Azure DevOps inline comments; OCR only replaces the review engine that produces the summary and line findings. The Azure OpenAI task inputs are not required in this mode. Two extra agent requirements apply:
+
+- OCR brings its own LLM configuration. Set `OCR_LLM_URL`, `OCR_LLM_TOKEN`, and `OCR_LLM_MODEL` (plus `OCR_USE_ANTHROPIC=true` for Anthropic-style APIs) as pipeline variables/secrets, or configure via `ocr config set`. For Azure OpenAI deployments, point `OCR_LLM_URL` at the OpenAI-compatible base, e.g. `https://<resource>.openai.azure.com/openai/v1`.
+- OCR diffs `origin/<target branch>` against `HEAD`, so the target branch ref must exist in the checkout. Use `fetchDepth: 0` in the checkout step or run `git fetch origin <target branch>` before the task.
+
 For repository-specific review guidance, add an `AGENTS.md` file to the target repository. The task reads matching instruction files from the repo root and changed-file parent folders, then sends those rules with lightweight project metadata and nearby source context.
 
 ## Local development and tests

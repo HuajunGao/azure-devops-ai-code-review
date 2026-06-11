@@ -118,6 +118,35 @@ describe('AI Code Review - Local Tests', () => {
             expect(result.logs.join('\n')).toContain('Loaded repository review context');
             expect(result.tokenUsage?.total ?? 0).toBeGreaterThan(0);
         });
+
+        it('should route through the OCR review engine and still post Azure DevOps comments', async () => {
+            const runner = new TestRunner();
+            runners.push(runner);
+
+            const result = await runner.runWithConfig({
+                envOverrides: {
+                    TEST_REVIEW_ENGINE: 'ocr',
+                    TEST_OCR_COMMAND: 'ocr',
+                    TEST_ITERATION_COUNT: '1',
+                    TEST_OCR_RESULT: JSON.stringify({
+                        summary: 'OCR summary for the PR.',
+                        comments: [
+                            {
+                                fileName: 'src/config.ts',
+                                startLine: 1,
+                                endLine: 1,
+                                comment: 'OCR found a potential issue here.'
+                            }
+                        ],
+                        filePriorities: []
+                    })
+                }
+            });
+
+            expect(result.success).toBe(true);
+            expect(result.logs.join('\n')).toContain('OCR review engine selected');
+            expect(result.logs.join('\n')).toContain('Completed summary review from OCR output');
+        }, 30000);
     });
 
     describe('Integration Tests', () => {

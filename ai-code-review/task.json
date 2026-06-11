@@ -18,24 +18,24 @@
             "type": "string",
             "label": "Azure OpenAI deployment endpoint URL",
             "defaultValue": "",
-            "required": true,
-            "helpMarkDown": "URL to your Azure OpenAI deployment endpoint."
+            "required": false,
+            "helpMarkDown": "URL to your Azure OpenAI deployment endpoint. Required when the review engine is `azureOpenAI` (the default)."
         },
         {
             "name": "azureOpenAiApiKey",
             "type": "string",
             "label": "Key to your Azure OpenAI deployment endpoint",
             "defaultValue": "",
-            "required": true,
-            "helpMarkDown": "Key to your Azure OpenAI deployment endpoint."
+            "required": false,
+            "helpMarkDown": "Key to your Azure OpenAI deployment endpoint. Required when the review engine is `azureOpenAI` (the default)."
         },
         {
             "name": "azureOpenAiApiVersion",
             "type": "string",
             "label": "Azure OpenAI API version",
             "defaultValue": "2024-07-01-preview",
-            "required": true,
-            "helpMarkDown": "Azure OpenAI API version."
+            "required": false,
+            "helpMarkDown": "Azure OpenAI API version. Required when the review engine is `azureOpenAI` (the default)."
         },
         {
             "name": "reviewBugs",
@@ -113,6 +113,26 @@
             "defaultValue": true,
             "required": false,
             "helpMarkDown": "Include repository instruction files, lightweight project metadata, and changed-file source context in model prompts."
+        },
+        {
+            "name": "reviewEngine",
+            "type": "pickList",
+            "label": "Review Engine",
+            "defaultValue": "azureOpenAI",
+            "required": false,
+            "options": {
+                "azureOpenAI": "Azure OpenAI - use the existing prompt-based review flow",
+                "ocr": "OCR - use the open-code-review CLI and post its JSON output"
+            },
+            "helpMarkDown": "Choose the review engine. OCR requires the `ocr` CLI to be available on the build agent and produces inline comments from its JSON output."
+        },
+        {
+            "name": "ocrCommand",
+            "type": "string",
+            "label": "OCR command",
+            "defaultValue": "ocr",
+            "required": false,
+            "helpMarkDown": "Command used to invoke OCR when the review engine is set to `ocr`. The default expects `ocr` to be on PATH."
         },
         {
             "name": "repoContextMaxTokens",

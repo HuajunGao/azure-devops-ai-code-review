@@ -3,6 +3,7 @@ import { AzureOpenAI } from 'openai';
 import { ChatCompletion } from './chatCompletion';
 import { Repository } from './repository';
 import { PullRequest } from './pullrequest';
+import { OcrReviewAdapter } from './ocrReview';
 import { getBuildServiceName } from './utils/devops';
 import "@azure/openai/types";
 
@@ -135,6 +136,95 @@ export class Main {
         });
     }
 
+    private static normalizeCommentPath(fileName: string): string {
+        return fileName.replace(/^\/+/, '');
+    }
+
+    private static async runOcrReview(
+        baseRef: string,
+        headRef: string,
+        sourceRepoPath: string,
+        filesToReview: string[],
+        reviewContext: string,
+        additionalPrompts: string,
+        ocrCommand: string,
+        modelUsed: string,
+        extensionVersion: string,
+        addCostToComments: boolean
+    ): Promise<void> {
+        const allowedFiles = new Set(filesToReview.map(fileName => Main.normalizeCommentPath(fileName)));
+        const ocrBackground = [reviewContext, additionalPrompts.trim()].filter(part => part.trim().length > 0).join('\n\n');
+
+        console.info(`OCR review engine selected. Running "${ocrCommand} review --from ${baseRef} --to ${headRef} --format json --audience agent".`);
+        if (ocrBackground.trim().length > 0) {
+            console.info(`OCR background context length: ${ocrBackground.length} chars.`);
+        }
+
+        const ocr = new OcrReviewAdapter({
+            repoPath: sourceRepoPath,
+            command: ocrCommand
+        });
+
+        let reviewResult;
+        try {
+            reviewResult = await ocr.review(baseRef, headRef, ocrBackground);
+        } catch (error) {
+            console.error(`OCR review failed: ${error}`);
+            tl.setResult(tl.TaskResult.Failed, `OCR review failed: ${error}`);
+            return;
+        }
+
+        const filteredComments = reviewResult.comments.filter(comment =>
+            allowedFiles.size === 0 || allowedFiles.has(Main.normalizeCommentPath(comment.fileName))
+        );
+
+        console.info(`OCR produced ${reviewResult.comments.length} inline comments; ${filteredComments.length} match the current file filters.`);
+
+        if (reviewResult.summary && reviewResult.summary.indexOf('NO_COMMENT') < 0) {
+            let summaryComment = reviewResult.summary;
+            if (addCostToComments) {
+                summaryComment += `\n\n🤖 _Review engine: ${modelUsed}; token usage is not tracked in OCR mode._`;
+            }
+
+            console.info('Completed summary review from OCR output');
+            await this._pullRequest.AddComment("", summaryComment, 1, 1, {
+                model: modelUsed,
+                extensionVersion,
+                kind: 'summary'
+            });
+        }
+
+        if (filteredComments.length > 0) {
+            const commentsByFile = new Map<string, typeof filteredComments>();
+            for (const comment of filteredComments) {
+                const normalizedFileName = Main.normalizeCommentPath(comment.fileName);
+                const current = commentsByFile.get(normalizedFileName) ?? [];
+                if (current.length >= 2) {
+                    continue;
+                }
+                current.push(comment);
+                commentsByFile.set(normalizedFileName, current);
+            }
+
+            for (const [fileName, comments] of commentsByFile.entries()) {
+                for (const comment of comments) {
+                    if (comment.startLine > 0 && comment.endLine > 0 && comment.comment && comment.comment.indexOf('NO_COMMENT') < 0) {
+                        console.info(`OCR: Adding comment for ${fileName} from line ${comment.startLine} to ${comment.endLine}`);
+                        await this._pullRequest.AddComment(fileName, comment.comment, comment.startLine, comment.endLine, {
+                            model: modelUsed,
+                            extensionVersion,
+                            kind: 'line'
+                        });
+                    }
+                }
+            }
+        } else {
+            console.info('OCR produced no inline comments for the filtered files.');
+        }
+
+        tl.setResult(tl.TaskResult.Succeeded, 'Pull Request reviewed.');
+    }
+
     public static async Main(): Promise<void> {
         // Check if the pipeline was triggered by a Pull Request
         if (tl.getVariable('Build.Reason') !== 'PullRequest') {
@@ -149,10 +239,13 @@ export class Main {
         }
 
         // Retrieve necessary inputs for Azure OpenAI configuration
-        const extensionVersion = '5.0.7';
-        const endpointUrl = tl.getInput('azureOpenAiDeploymentEndpointUrl', true)!;
-        const apiKey = tl.getInput('azureOpenAiApiKey', true)!;
-        const apiVersion = tl.getInput('azureOpenAiApiVersion', true)!;
+        const extensionVersion = '5.0.5';
+        const reviewEngine = (tl.getInput('reviewEngine', false) || 'azureOpenAI').trim();
+        const isOcrEngine = reviewEngine.toLowerCase() === 'ocr';
+        // Azure OpenAI inputs are only needed when it is the active review engine; OCR brings its own LLM config.
+        const endpointUrl = tl.getInput('azureOpenAiDeploymentEndpointUrl', !isOcrEngine) ?? '';
+        const apiKey = tl.getInput('azureOpenAiApiKey', !isOcrEngine) ?? '';
+        const apiVersion = tl.getInput('azureOpenAiApiVersion', !isOcrEngine) ?? '';
         const fileExtensions = tl.getInput('fileExtensions', false);
         const filesToExclude = tl.getInput('fileExcludes', false);
         const foldersToExclude = tl.getInput('folderExcludes', false);
@@ -161,6 +254,8 @@ export class Main {
             .split(',')
             .map(fileName => fileName.trim())
             .filter(Boolean);
+        const ocrCommand = (tl.getInput('ocrCommand', false) || 'ocr').trim() || 'ocr';
+        const sourceRepoPath = tl.getInput('sourceRepoPath', false) ?? '.';
         const includeRepoContextRaw = tl.getInput('includeRepoContext', false);
         const includeRepoContext = includeRepoContextRaw === undefined || includeRepoContextRaw === ''
             ? true
@@ -243,25 +338,6 @@ export class Main {
 
             return tokenBudget * 4;
         }
-
-        // Initialize Azure OpenAI client
-        const client = new AzureOpenAI({
-            endpoint: endpointUrl,
-            apiKey: apiKey,
-            apiVersion: apiVersion,
-        });
-
-        let modelUsed = "";
-        try {
-            // Keep track of the model used (on reviews and log)
-            modelUsed = getDeploymentName(endpointUrl);
-        } catch (error) {
-            console.warn(`Failed to extract deployment name from URL: ${error}`);
-            modelUsed = "Unknown";
-        }
-
-        console.info("Deployment Name:", modelUsed);
-        console.info(`Model Reasoning Effort: ${modelReasoningEffort ?? 'default'}`);
 
         // Instantiate Repository and PullRequest objects
         this._repository = new Repository();
@@ -349,6 +425,62 @@ export class Main {
             return;
         }
 
+        const summaryReviewContext = includeRepoContext
+            ? this._repository.GetRepositoryReviewContext(undefined, repoInstructionFiles, true, repoContextCharacterBudget)
+            : '';
+        if (summaryReviewContext) {
+            console.info(`Loaded repository review context for summary (${summaryReviewContext.length} chars).`);
+        } else {
+            console.info(`No repository review context found for summary.`);
+        }
+
+        if (isOcrEngine) {
+            const targetBranchName = tl.getVariable('System.PullRequest.TargetBranchName')
+                ?? tl.getVariable('System.PullRequest.TargetBranch')?.replace('refs/heads/', '');
+            if (!targetBranchName) {
+                tl.setResult(tl.TaskResult.Failed, 'Could not determine target branch for OCR review.');
+                return;
+            }
+
+            if (mode === 'first' && overwriteComments) {
+                console.info(`overwriteComments is set; deleting existing PR comments before OCR review.`);
+                await this._pullRequest.DeleteComments();
+            }
+
+            await this.runOcrReview(
+                `origin/${targetBranchName}`,
+                'HEAD',
+                sourceRepoPath,
+                filesToReview,
+                summaryReviewContext,
+                additionalPrompts,
+                ocrCommand,
+                'OCR',
+                extensionVersion,
+                addCostToComments
+            );
+            return;
+        }
+
+        // Initialize Azure OpenAI client
+        const client = new AzureOpenAI({
+            endpoint: endpointUrl,
+            apiKey: apiKey,
+            apiVersion: apiVersion,
+        });
+
+        let modelUsed = "";
+        try {
+            // Keep track of the model used (on reviews and log)
+            modelUsed = getDeploymentName(endpointUrl);
+        } catch (error) {
+            console.warn(`Failed to extract deployment name from URL: ${error}`);
+            modelUsed = "Unknown";
+        }
+
+        console.info("Deployment Name:", modelUsed);
+        console.info(`Model Reasoning Effort: ${modelReasoningEffort ?? 'default'}`);
+
         // Instantiate ChatCompletion to manage code review interactions
         this._chatCompletion = new ChatCompletion(
             client,
@@ -363,15 +495,6 @@ export class Main {
             filesToReview.length,
             enableLineByLineReview
         );
-
-        const summaryReviewContext = includeRepoContext
-            ? this._repository.GetRepositoryReviewContext(undefined, repoInstructionFiles, true, repoContextCharacterBudget)
-            : '';
-        if (summaryReviewContext) {
-            console.info(`Loaded repository review context for summary (${summaryReviewContext.length} chars).`);
-        } else {
-            console.info(`No repository review context found for summary.`);
-        }
 
         // Clear existing comments based on mode
         if (mode === 'first') {

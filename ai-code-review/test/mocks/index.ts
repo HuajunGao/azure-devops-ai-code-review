@@ -5,6 +5,7 @@ export class MockManager {
     static setupAPIMocks(config: TestConfig) {
         this.setupOpenAIMocks(config);
         this.setupAzureDevOpsMocks(config);
+        this.setupOcrMocks(config);
     }
 
     private static setupOpenAIMocks(config: TestConfig) {
@@ -132,10 +133,36 @@ export class MockManager {
         });
     }
 
+    private static setupOcrMocks(config: TestConfig) {
+        if ((process.env['TEST_REVIEW_ENGINE'] || 'azureOpenAI').toLowerCase() !== 'ocr') {
+            return;
+        }
+
+        const ocrResult = process.env['TEST_OCR_RESULT'] || JSON.stringify({
+            summary: 'OCR review completed.',
+            comments: [
+                {
+                    fileName: 'src/config.ts',
+                    startLine: 1,
+                    endLine: 1,
+                    comment: 'OCR detected a review finding in the demo file.'
+                }
+            ],
+            filePriorities: []
+        });
+
+        vi.doMock('../../ocrReview', () => ({
+            OcrReviewAdapter: vi.fn().mockImplementation(() => ({
+                review: vi.fn().mockResolvedValue(JSON.parse(ocrResult))
+            }))
+        }));
+    }
+
     static resetMocks() {
         vi.clearAllMocks();
         vi.resetModules();
         vi.unmock('openai');
         vi.unmock('node-fetch');
+        vi.unmock('../../ocrReview');
     }
 }
