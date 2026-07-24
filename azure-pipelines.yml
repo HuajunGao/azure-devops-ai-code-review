@@ -121,6 +121,7 @@ steps:
         --token $(MarketplaceAccessToken) \
         --publisher $(Publisher) \
         --vsix *.vsix \
+        --override \
         --bypass-scope-check \
         --bypass-validation 2>&1 | tee "$publish_log"
       publish_exit=${PIPESTATUS[0]}
