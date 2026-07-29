@@ -274,7 +274,7 @@ export class Main {
         }
 
         // Retrieve necessary inputs for Azure OpenAI configuration
-        const extensionVersion = '5.1.1';
+        const extensionVersion = '5.1.2';
         const reviewEngine = (tl.getInput('reviewEngine', false) || 'azureOpenAI').trim();
         const isOcrEngine = reviewEngine.toLowerCase() === 'ocr';
         // Azure OpenAI inputs are only needed when it is the active review engine; OCR brings its own LLM config.

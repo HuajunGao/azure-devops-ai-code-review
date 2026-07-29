@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "scalene-ai-code-review",
   "publisher": "sheridangomes",
-  "version": "5.1.1",
+  "version": "5.1.2",
   "name": "Scalene AI Code Review",
   "description": "AI code review extension to review pull request changes using your own Azure OpenAI endpoints",
   "public": false,
