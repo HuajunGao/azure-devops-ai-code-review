@@ -135,6 +135,14 @@
             "helpMarkDown": "Command used to invoke OCR when the review engine is set to `ocr`. The default expects `ocr` to be on PATH."
         },
         {
+            "name": "ocrMaxCommentsPerFile",
+            "type": "string",
+            "label": "OCR max comments per file",
+            "defaultValue": "2",
+            "required": false,
+            "helpMarkDown": "Maximum number of inline comments to post per file when the review engine is `ocr`. Set to `0` to remove the cap and post every comment OCR produces."
+        },
+        {
             "name": "repoContextMaxTokens",
             "type": "string",
             "label": "Repository Context Token Budget",

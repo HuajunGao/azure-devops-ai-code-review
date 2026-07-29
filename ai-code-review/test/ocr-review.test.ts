@@ -72,6 +72,48 @@ describe('OCR review adapter', () => {
         }
     });
 
+    it('parses status, warnings, and token usage from OCR JSON output', () => {
+        const result = normalizeOcrReviewOutput(JSON.stringify({
+            status: 'completed_with_errors',
+            summary: {
+                files_reviewed: 2,
+                comments: 1,
+                total_tokens: 500,
+                input_tokens: 300,
+                output_tokens: 200,
+                cache_read_tokens: 50
+            },
+            warnings: [
+                { type: 'subtask_error', file: '/src/broken.ts', message: 'LLM completion error: timeout' }
+            ],
+            comments: [
+                { path: 'src/app.ts', start_line: 1, end_line: 1, content: 'Looks fine.' }
+            ]
+        }));
+
+        expect(result.status).toBe('completed_with_errors');
+        expect(result.warnings).toEqual([
+            { type: 'subtask_error', file: 'src/broken.ts', message: 'LLM completion error: timeout' }
+        ]);
+        expect(result.tokenUsage).toEqual({
+            inputTokens: 300,
+            outputTokens: 200,
+            totalTokens: 500,
+            cacheReadTokens: 50
+        });
+    });
+
+    it('defaults to an empty warnings array and no status/tokenUsage when absent', () => {
+        const result = normalizeOcrReviewOutput(JSON.stringify({
+            summary: 'All good.',
+            comments: []
+        }));
+
+        expect(result.status).toBeUndefined();
+        expect(result.warnings).toEqual([]);
+        expect(result.tokenUsage).toBeUndefined();
+    });
+
     it('extracts JSON from fenced OCR output and falls back safely on malformed text', () => {
         const fenced = normalizeOcrReviewOutput([
             'OCR progress line',

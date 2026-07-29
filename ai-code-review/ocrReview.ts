@@ -17,11 +17,29 @@ export interface OcrReviewFilePriority {
     notes?: string;
 }
 
+export interface OcrReviewWarning {
+    type: string;
+    file: string;
+    message: string;
+}
+
+export interface OcrTokenUsage {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+}
+
 export interface OcrReviewResult {
     summary: string;
     comments: OcrReviewComment[];
     filePriorities: OcrReviewFilePriority[];
     rawOutput: string;
+    // OCR's own reported status ("success" | "completed_with_warnings" | "completed_with_errors").
+    status?: string;
+    warnings: OcrReviewWarning[];
+    tokenUsage?: OcrTokenUsage;
 }
 
 interface OcrExecResult {
@@ -233,6 +251,48 @@ function normalizeComment(raw: any): OcrReviewComment | null {
     };
 }
 
+function normalizeWarning(raw: any): OcrReviewWarning | null {
+    if (!raw || typeof raw !== 'object') {
+        return null;
+    }
+
+    const type = extractText(raw.type);
+    const message = extractText(raw.message);
+    if (!type && !message) {
+        return null;
+    }
+
+    return {
+        type: type ?? 'warning',
+        file: normalizeRepoPath(extractText(raw.file) ?? ''),
+        message: message ?? ''
+    };
+}
+
+function normalizeTokenUsage(stats: any): OcrTokenUsage | undefined {
+    if (!stats || typeof stats !== 'object') {
+        return undefined;
+    }
+
+    const inputTokens = parsePositiveNumber(stats.input_tokens) ?? 0;
+    const outputTokens = parsePositiveNumber(stats.output_tokens) ?? 0;
+    const totalTokens = parsePositiveNumber(stats.total_tokens) ?? (inputTokens + outputTokens);
+    if (!inputTokens && !outputTokens && !totalTokens) {
+        return undefined;
+    }
+
+    const cacheReadTokens = parsePositiveNumber(stats.cache_read_tokens);
+    const cacheWriteTokens = parsePositiveNumber(stats.cache_write_tokens);
+
+    return {
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        ...(cacheReadTokens ? { cacheReadTokens } : {}),
+        ...(cacheWriteTokens ? { cacheWriteTokens } : {})
+    };
+}
+
 function normalizeFilePriority(raw: any): OcrReviewFilePriority | null {
     if (!raw || typeof raw !== 'object') {
         return null;
@@ -315,11 +375,21 @@ function normalizeReviewPayload(parsed: any): OcrReviewResult | null {
         }
     }
 
+    const warnings: OcrReviewWarning[] = Array.isArray(parsed.warnings)
+        ? parsed.warnings.map(normalizeWarning).filter((w: OcrReviewWarning | null): w is OcrReviewWarning => w !== null)
+        : [];
+
+    const status = extractText(parsed.status);
+    const tokenUsage = normalizeTokenUsage(parsed.summary);
+
     return {
         summary,
         comments,
         filePriorities,
-        rawOutput: ''
+        rawOutput: '',
+        warnings,
+        ...(status ? { status } : {}),
+        ...(tokenUsage ? { tokenUsage } : {})
     };
 }
 
@@ -330,6 +400,7 @@ export function normalizeOcrReviewOutput(rawOutput: string): OcrReviewResult {
             summary: DEFAULT_SUMMARY,
             comments: [],
             filePriorities: [],
+            warnings: [],
             rawOutput
         };
     }
@@ -351,6 +422,7 @@ export function normalizeOcrReviewOutput(rawOutput: string): OcrReviewResult {
         summary: DEFAULT_SUMMARY,
         comments: [],
         filePriorities: [],
+        warnings: [],
         rawOutput
     };
 }
@@ -395,6 +467,7 @@ export class OcrReviewAdapter {
                     summary: DEFAULT_SUMMARY,
                     comments: [],
                     filePriorities: [],
+                    warnings: [],
                     rawOutput: ''
                 };
             }

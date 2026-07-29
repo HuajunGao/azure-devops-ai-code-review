@@ -150,7 +150,10 @@ export class Main {
         ocrCommand: string,
         modelUsed: string,
         extensionVersion: string,
-        addCostToComments: boolean
+        addCostToComments: boolean,
+        maxCommentsPerFile: number,
+        promptTokensPricePerMillionTokens: number,
+        completionTokensPricePerMillionTokens: number
     ): Promise<void> {
         const allowedFiles = new Set(filesToReview.map(fileName => Main.normalizeCommentPath(fileName)));
         const ocrBackground = [reviewContext, additionalPrompts.trim()].filter(part => part.trim().length > 0).join('\n\n');
@@ -180,10 +183,42 @@ export class Main {
 
         console.info(`OCR produced ${reviewResult.comments.length} inline comments; ${filteredComments.length} match the current file filters.`);
 
+        if (reviewResult.status && reviewResult.status !== 'success') {
+            console.warn(`OCR reported status "${reviewResult.status}" with ${reviewResult.warnings.length} warning(s).`);
+            for (const warning of reviewResult.warnings) {
+                console.warn(`OCR warning [${warning.type}] ${warning.file}: ${warning.message}`);
+            }
+        }
+
         if (reviewResult.summary && reviewResult.summary.indexOf('NO_COMMENT') < 0) {
             let summaryComment = reviewResult.summary;
+
+            if (reviewResult.status && reviewResult.status !== 'success') {
+                const errorCount = reviewResult.warnings.filter(w => w.type === 'subtask_error').length;
+                if (errorCount > 0) {
+                    summaryComment += `\n\n⚠️ _${errorCount} file(s) had review errors (status: ${reviewResult.status})_`;
+                } else if (reviewResult.warnings.length > 0) {
+                    summaryComment += `\n\n⚠️ _OCR reported ${reviewResult.warnings.length} warning(s) (status: ${reviewResult.status})_`;
+                } else {
+                    summaryComment += `\n\n⚠️ _OCR status: ${reviewResult.status}_`;
+                }
+            }
+
             if (addCostToComments) {
-                summaryComment += `\n\n🤖 _Review engine: ${modelUsed}; token usage is not tracked in OCR mode._`;
+                if (reviewResult.tokenUsage && (promptTokensPricePerMillionTokens !== 0 || completionTokensPricePerMillionTokens !== 0)) {
+                    const { inputTokens, outputTokens } = reviewResult.tokenUsage;
+                    const promptTokensCost = inputTokens * (promptTokensPricePerMillionTokens / 1000000);
+                    const completionTokensCost = outputTokens * (completionTokensPricePerMillionTokens / 1000000);
+                    const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
+                    summaryComment += `\n\n💰 _It cost $${totalCostString} to create this review (${modelUsed})_`;
+                    summaryComment += `\n💵 Input Tokens: ${inputTokens} (${promptTokensCost.toFixed(6)} $)`;
+                    summaryComment += `\n💵 Output Tokens: ${outputTokens} (${completionTokensCost.toFixed(6)} $)`;
+                } else if (reviewResult.tokenUsage) {
+                    const { inputTokens, outputTokens, totalTokens } = reviewResult.tokenUsage;
+                    summaryComment += `\n\n🤖 _Review engine: ${modelUsed}; ${totalTokens} tokens used (${inputTokens} in / ${outputTokens} out); configure token pricing inputs to see cost._`;
+                } else {
+                    summaryComment += `\n\n🤖 _Review engine: ${modelUsed}; token usage was not reported by OCR for this run._`;
+                }
             }
 
             console.info('Completed summary review from OCR output');
@@ -199,7 +234,7 @@ export class Main {
             for (const comment of filteredComments) {
                 const normalizedFileName = Main.normalizeCommentPath(comment.fileName);
                 const current = commentsByFile.get(normalizedFileName) ?? [];
-                if (current.length >= 2) {
+                if (maxCommentsPerFile > 0 && current.length >= maxCommentsPerFile) {
                     continue;
                 }
                 current.push(comment);
@@ -255,6 +290,7 @@ export class Main {
             .map(fileName => fileName.trim())
             .filter(Boolean);
         const ocrCommand = (tl.getInput('ocrCommand', false) || 'ocr').trim() || 'ocr';
+        const ocrMaxCommentsPerFile = parseNonNegativeIntInput('ocrMaxCommentsPerFile', 2); // 0 = no cap
         const sourceRepoPath = tl.getInput('sourceRepoPath', false) ?? '.';
         const includeRepoContextRaw = tl.getInput('includeRepoContext', false);
         const includeRepoContext = includeRepoContextRaw === undefined || includeRepoContextRaw === ''
@@ -329,6 +365,15 @@ export class Main {
         function parsePositiveIntInput(name: string, fallback: number): number {
             const value = parseInt(tl.getInput(name, false) ?? '', 10);
             return Number.isFinite(value) && value > 0 ? value : fallback;
+        }
+
+        function parseNonNegativeIntInput(name: string, fallback: number): number {
+            const raw = tl.getInput(name, false);
+            if (raw === undefined || raw.trim() === '') {
+                return fallback;
+            }
+            const value = parseInt(raw, 10);
+            return Number.isFinite(value) && value >= 0 ? value : fallback;
         }
 
         function tokenBudgetToCharacterBudget(tokenBudget: number): number {
@@ -457,7 +502,10 @@ export class Main {
                 ocrCommand,
                 'OCR',
                 extensionVersion,
-                addCostToComments
+                addCostToComments,
+                ocrMaxCommentsPerFile,
+                promptTokensPricePerMillionTokens,
+                completionTokensPricePerMillionTokens
             );
             return;
         }
