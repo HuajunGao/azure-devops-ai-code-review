@@ -3,7 +3,7 @@ import { AzureOpenAI } from 'openai';
 import { ChatCompletion } from './chatCompletion';
 import { Repository } from './repository';
 import { PullRequest } from './pullrequest';
-import { OcrReviewAdapter } from './ocrReview';
+import { OcrReviewAdapter, buildOcrCommentBadge, ocrSeverityRank } from './ocrReview';
 import { getBuildServiceName } from './utils/devops';
 import "@azure/openai/types";
 
@@ -96,6 +96,88 @@ export class Main {
         return selectedSummary?.content ?? null;
     }
 
+    // Finds the most recently posted bot summary comment (across all iterations) so it
+    // can be updated in place instead of accumulating a new summary comment every run.
+    private static findLatestSummaryComment(threads: any[], buildServiceName: string): { threadId: number; commentId: number } | null {
+        let best: { threadId: number; commentId: number; iterationId: number } | null = null;
+
+        for (const thread of threads) {
+            if (thread?.threadContext?.filePath) {
+                continue;
+            }
+
+            const threadId = thread?.id;
+            if (typeof threadId !== 'number') {
+                continue;
+            }
+
+            const comments = Array.isArray(thread?.comments) ? thread.comments : [];
+            for (const comment of comments) {
+                if (comment?.author?.displayName !== buildServiceName || typeof comment?.content !== 'string' || typeof comment?.id !== 'number') {
+                    continue;
+                }
+
+                const metadata = Main.extractAiReviewMetadata(comment.content);
+                if (!metadata || metadata.kind !== 'summary' || typeof metadata.iterationId !== 'number') {
+                    continue;
+                }
+
+                if (!best || metadata.iterationId > best.iterationId) {
+                    best = { threadId, commentId: comment.id, iterationId: metadata.iterationId };
+                }
+            }
+        }
+
+        return best ? { threadId: best.threadId, commentId: best.commentId } : null;
+    }
+
+    // Collects the line ranges of currently-active bot line comments, per file, so newly
+    // generated OCR comments that overlap them can be skipped instead of duplicating
+    // feedback OCR already gave (OCR re-reviews the full diff each run and has no memory
+    // of what it already flagged).
+    private static collectActiveLineCommentRangesByFile(threads: any[], buildServiceName: string): Map<string, { startLine: number; endLine: number }[]> {
+        const rangesByFile = new Map<string, { startLine: number; endLine: number }[]>();
+
+        for (const thread of threads) {
+            const filePath = thread?.threadContext?.filePath as string | undefined;
+            if (!filePath || !Main.isThreadActive(thread)) {
+                continue;
+            }
+
+            const comments = Array.isArray(thread?.comments) ? thread.comments : [];
+            const hasBotComment = comments.some((comment: any) => comment?.author?.displayName === buildServiceName);
+            if (!hasBotComment) {
+                continue;
+            }
+
+            const startLine = thread?.threadContext?.rightFileStart?.line;
+            const rawEndLine = thread?.threadContext?.rightFileEnd?.line;
+            if (typeof startLine !== 'number' || typeof rawEndLine !== 'number') {
+                continue;
+            }
+            // AddComment stores rightFileEnd as endLine + 1 (see AddComment's threadContext).
+            const endLine = rawEndLine - 1;
+
+            const normalized = filePath.startsWith('/') ? filePath.substring(1) : filePath;
+            const list = rangesByFile.get(normalized) ?? [];
+            list.push({ startLine: Math.min(startLine, endLine), endLine: Math.max(startLine, endLine) });
+            rangesByFile.set(normalized, list);
+        }
+
+        return rangesByFile;
+    }
+
+    private static overlapsExistingRange(startLine: number, endLine: number, ranges: { startLine: number; endLine: number }[], padding: number = 1): boolean {
+        for (const range of ranges) {
+            const paddedStart = range.startLine - padding;
+            const paddedEnd = range.endLine + padding;
+            if (startLine <= paddedEnd && paddedStart <= endLine) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static isThreadActive(thread: any): boolean {
         const status = thread?.status;
         if (typeof status === 'number') {
@@ -183,6 +265,29 @@ export class Main {
 
         console.info(`OCR produced ${reviewResult.comments.length} inline comments; ${filteredComments.length} match the current file filters.`);
 
+        // Fetched once and reused below for the sticky summary lookup and the
+        // overlap-based dedup of line comments; PullRequest caches the underlying call.
+        const threads = await this._pullRequest.GetThreads();
+        const buildServiceName = getBuildServiceName();
+
+        const activeRangesByFile = Main.collectActiveLineCommentRangesByFile(threads, buildServiceName);
+        let skippedAsDuplicate = 0;
+        const dedupedComments = filteredComments.filter(comment => {
+            const normalizedFileName = Main.normalizeCommentPath(comment.fileName);
+            const ranges = activeRangesByFile.get(normalizedFileName);
+            if (!ranges || ranges.length === 0) {
+                return true;
+            }
+            if (Main.overlapsExistingRange(comment.startLine, comment.endLine, ranges)) {
+                skippedAsDuplicate++;
+                return false;
+            }
+            return true;
+        });
+        if (skippedAsDuplicate > 0) {
+            console.info(`OCR: Skipped ${skippedAsDuplicate} comment(s) overlapping existing active review threads (avoiding duplicate feedback).`);
+        }
+
         if (reviewResult.status && reviewResult.status !== 'success') {
             console.warn(`OCR reported status "${reviewResult.status}" with ${reviewResult.warnings.length} warning(s).`);
             for (const warning of reviewResult.warnings) {
@@ -222,30 +327,43 @@ export class Main {
             }
 
             console.info('Completed summary review from OCR output');
-            await this._pullRequest.AddComment("", summaryComment, 1, 1, {
-                model: modelUsed,
-                extensionVersion,
-                kind: 'summary'
-            });
+            const existingSummary = Main.findLatestSummaryComment(threads, buildServiceName);
+            if (existingSummary) {
+                console.info(`Updating existing OCR summary comment (thread ${existingSummary.threadId}) instead of posting a new one.`);
+                await this._pullRequest.UpdateComment(existingSummary.threadId, existingSummary.commentId, summaryComment, {
+                    model: modelUsed,
+                    extensionVersion,
+                    kind: 'summary'
+                });
+            } else {
+                await this._pullRequest.AddComment("", summaryComment, 1, 1, {
+                    model: modelUsed,
+                    extensionVersion,
+                    kind: 'summary'
+                });
+            }
         }
 
-        if (filteredComments.length > 0) {
-            const commentsByFile = new Map<string, typeof filteredComments>();
-            for (const comment of filteredComments) {
+        if (dedupedComments.length > 0) {
+            const commentsByFile = new Map<string, typeof dedupedComments>();
+            for (const comment of dedupedComments) {
                 const normalizedFileName = Main.normalizeCommentPath(comment.fileName);
                 const current = commentsByFile.get(normalizedFileName) ?? [];
-                if (maxCommentsPerFile > 0 && current.length >= maxCommentsPerFile) {
-                    continue;
-                }
                 current.push(comment);
                 commentsByFile.set(normalizedFileName, current);
             }
 
             for (const [fileName, comments] of commentsByFile.entries()) {
-                for (const comment of comments) {
+                // Prioritize by severity so a per-file cap keeps the most important findings.
+                const prioritized = [...comments].sort((a, b) => ocrSeverityRank(b.severity) - ocrSeverityRank(a.severity));
+                const capped = maxCommentsPerFile > 0 ? prioritized.slice(0, maxCommentsPerFile) : prioritized;
+
+                for (const comment of capped) {
                     if (comment.startLine > 0 && comment.endLine > 0 && comment.comment && comment.comment.indexOf('NO_COMMENT') < 0) {
+                        const badge = buildOcrCommentBadge(comment);
+                        const commentBody = badge ? `${badge}\n${comment.comment}` : comment.comment;
                         console.info(`OCR: Adding comment for ${fileName} from line ${comment.startLine} to ${comment.endLine}`);
-                        await this._pullRequest.AddComment(fileName, comment.comment, comment.startLine, comment.endLine, {
+                        await this._pullRequest.AddComment(fileName, commentBody, comment.startLine, comment.endLine, {
                             model: modelUsed,
                             extensionVersion,
                             kind: 'line'

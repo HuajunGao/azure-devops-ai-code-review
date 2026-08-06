@@ -554,6 +554,51 @@ export class PullRequest {
     }
 
     /**
+     * Overwrite an existing comment's content in place (used for a "sticky" summary
+     * comment that gets updated across iterations instead of accumulating new ones).
+     */
+    public async UpdateComment(threadId: number, commentId: number, content: string, metadataOptions?: CommentMetadataOptions): Promise<boolean> {
+        try {
+            const prDetails = await this.getPullRequestDetails();
+            const currentIteration = prDetails?.iteration?.id ?? 1;
+            const contentWithMetadata = this.appendCommentMetadata(
+                content,
+                '',
+                1,
+                1,
+                currentIteration,
+                {
+                    ...metadataOptions,
+                    kind: metadataOptions?.kind || 'summary',
+                    threadId
+                }
+            );
+
+            const endpoint = `${this._collectionUri}${this._teamProjectId}/_apis/git/repositories/${this._repositoryName}/pullRequests/${this._pullRequestId}/threads/${threadId}/comments/${commentId}?api-version=${apiVersion}`;
+            const response = await fetch(endpoint, {
+                method: 'PATCH',
+                headers: {
+                    'Authorization': `Bearer ${tl.getVariable('System.AccessToken')}`,
+                    'Content-Type': 'application/json; charset=utf-8'
+                },
+                body: JSON.stringify({ content: contentWithMetadata }),
+                agent: this._httpsAgent
+            });
+
+            if (!response.ok) {
+                const responseText = await response.text();
+                tl.warning(`Failed to update comment ${commentId} in thread ${threadId}: ${response.status} ${response.statusText}: ${responseText}`);
+            } else {
+                this.clearThreadCaches();
+            }
+            return response.ok;
+        } catch (error) {
+            console.error('Error in UpdateComment:', error);
+            return false;
+        }
+    }
+
+    /**
      * Resolve/close a thread by setting its status (2 = fixed/closed).
      */
     public async ResolveThread(threadId: number, status: number = 2): Promise<boolean> {
@@ -674,6 +719,10 @@ export class PullRequest {
         }
 
         console.info(`Total comments deleted: ${totalCommentsDeleted}`);
+
+        // The thread list fetched above still reflects pre-deletion comments in memory;
+        // clear it so a subsequent GetThreads() call reflects the server's current state.
+        this.clearThreadCaches();
     }
 
     // Method to retrieve all threads associated with the pull request

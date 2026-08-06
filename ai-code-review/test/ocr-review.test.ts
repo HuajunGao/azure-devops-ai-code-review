@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { describe, expect, it, vi } from 'vitest';
-import { normalizeOcrReviewOutput, OcrReviewAdapter } from '../ocrReview';
+import { buildOcrCommentBadge, normalizeOcrReviewOutput, ocrSeverityRank, OcrReviewAdapter } from '../ocrReview';
 
 describe('OCR review adapter', () => {
     it('normalizes common OCR JSON payload shapes into inline comments', () => {
@@ -170,5 +170,36 @@ describe('OCR review adapter', () => {
             })
         );
         expect(result.summary).toBe('CLI summary.');
+    });
+
+    it('captures category and severity from OCR comments when present', () => {
+        const result = normalizeOcrReviewOutput(JSON.stringify({
+            summary: 'Summary.',
+            comments: [
+                { path: 'src/app.ts', start_line: 1, end_line: 1, content: 'SQL injection risk.', category: 'Security', severity: 'Critical' },
+                { path: 'src/app.ts', start_line: 5, end_line: 5, content: 'Style nit.' }
+            ]
+        }));
+
+        expect(result.comments[0].category).toBe('security');
+        expect(result.comments[0].severity).toBe('critical');
+        expect(result.comments[1].category).toBeUndefined();
+        expect(result.comments[1].severity).toBeUndefined();
+    });
+
+    it('ranks known severities and falls back to 0 for unknown/absent severity', () => {
+        expect(ocrSeverityRank('critical')).toBe(4);
+        expect(ocrSeverityRank('high')).toBe(3);
+        expect(ocrSeverityRank('medium')).toBe(2);
+        expect(ocrSeverityRank('low')).toBe(1);
+        expect(ocrSeverityRank('unknown')).toBe(0);
+        expect(ocrSeverityRank(undefined)).toBe(0);
+    });
+
+    it('builds a category/severity badge matching OCR\'s own GitHub Action format', () => {
+        expect(buildOcrCommentBadge({ category: 'security', severity: 'critical' })).toBe('[security · critical]');
+        expect(buildOcrCommentBadge({ category: 'security' })).toBe('[security]');
+        expect(buildOcrCommentBadge({ severity: 'critical' })).toBe('[critical]');
+        expect(buildOcrCommentBadge({})).toBe('');
     });
 });

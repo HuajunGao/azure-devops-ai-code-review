@@ -111,4 +111,105 @@ describe('Prior AI thread discovery', () => {
         expect((Main as any).isThreadActive({ status: 1 })).toBe(true);
         expect((Main as any).isThreadActive({ status: 2 })).toBe(false);
     });
+
+    it('finds the most recent bot summary comment across iterations for sticky updates', () => {
+        const buildServiceName = 'DataScienceSolutions Build Service (scalenegroup)';
+        const threads = [
+            {
+                id: 1,
+                comments: [
+                    {
+                        id: 10,
+                        author: { displayName: buildServiceName },
+                        content: `Older summary.
+
+<!-- ai-review:{"bot":"ai-review-bot","version":"4.0.7","file":null,"range":[1,1],"commentId":"sum-old","iterationId":1,"model":"gpt-5-mini","kind":"summary"} -->`
+                    }
+                ]
+            },
+            {
+                id: 2,
+                comments: [
+                    {
+                        id: 20,
+                        author: { displayName: buildServiceName },
+                        content: `Newer summary.
+
+<!-- ai-review:{"bot":"ai-review-bot","version":"4.0.7","file":null,"range":[1,1],"commentId":"sum-new","iterationId":2,"model":"gpt-5-mini","kind":"summary"} -->`
+                    }
+                ]
+            },
+            {
+                id: 3,
+                threadContext: { filePath: '/src/app.ts' },
+                comments: [
+                    {
+                        id: 30,
+                        author: { displayName: buildServiceName },
+                        content: `Line comment, not a summary.
+
+<!-- ai-review:{"bot":"ai-review-bot","version":"4.0.7","file":"src/app.ts","range":[1,1],"commentId":"line-1","iterationId":2,"model":"gpt-5-mini","kind":"line"} -->`
+                    }
+                ]
+            }
+        ];
+
+        const result = (Main as any).findLatestSummaryComment(threads, buildServiceName);
+
+        expect(result).toEqual({ threadId: 2, commentId: 20 });
+    });
+
+    it('returns null for findLatestSummaryComment when no bot summary comment exists', () => {
+        const result = (Main as any).findLatestSummaryComment([], 'Build Service');
+        expect(result).toBeNull();
+    });
+
+    it('collects active bot line-comment ranges per file, skipping resolved threads and non-bot authors', () => {
+        const buildServiceName = 'DataScienceSolutions Build Service (scalenegroup)';
+        const threads = [
+            {
+                id: 1,
+                status: 1,
+                threadContext: {
+                    filePath: '/src/app.ts',
+                    rightFileStart: { line: 10 },
+                    rightFileEnd: { line: 13 } // stored as endLine + 1 by AddComment
+                },
+                comments: [{ id: 1, author: { displayName: buildServiceName }, content: 'active bot comment' }]
+            },
+            {
+                id: 2,
+                status: 2, // resolved/fixed - must be excluded
+                threadContext: {
+                    filePath: '/src/app.ts',
+                    rightFileStart: { line: 40 },
+                    rightFileEnd: { line: 41 }
+                },
+                comments: [{ id: 1, author: { displayName: buildServiceName }, content: 'resolved bot comment' }]
+            },
+            {
+                id: 3,
+                status: 1,
+                threadContext: {
+                    filePath: '/src/app.ts',
+                    rightFileStart: { line: 80 },
+                    rightFileEnd: { line: 81 }
+                },
+                comments: [{ id: 1, author: { displayName: 'Kevin Gao' }, content: 'human comment, not bot' }]
+            }
+        ];
+
+        const rangesByFile = (Main as any).collectActiveLineCommentRangesByFile(threads, buildServiceName);
+
+        expect(rangesByFile.size).toBe(1);
+        expect(rangesByFile.get('src/app.ts')).toEqual([{ startLine: 10, endLine: 12 }]);
+    });
+
+    it('detects overlapping line ranges with padding and ignores non-overlapping ones', () => {
+        const ranges = [{ startLine: 10, endLine: 12 }];
+
+        expect((Main as any).overlapsExistingRange(11, 11, ranges)).toBe(true);
+        expect((Main as any).overlapsExistingRange(13, 13, ranges)).toBe(true); // within default padding of 1
+        expect((Main as any).overlapsExistingRange(20, 25, ranges)).toBe(false);
+    });
 });
