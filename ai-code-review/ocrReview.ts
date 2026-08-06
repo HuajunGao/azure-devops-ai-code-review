@@ -9,6 +9,9 @@ export interface OcrReviewComment {
     startLine: number;
     endLine: number;
     comment: string;
+    // OCR's LlmComment schema (internal/model/review.go): category/severity are omitempty, so absent on older payloads.
+    category?: string;
+    severity?: string;
 }
 
 export interface OcrReviewFilePriority {
@@ -62,6 +65,39 @@ interface OcrReviewAdapterOptions {
 
 const DEFAULT_SUMMARY = 'OCR review completed.';
 const MAX_COMMENT_CHARACTERS = 500;
+
+// Mirrors OCR's own severity enum (critical/high/medium/low); an unknown or absent
+// severity ranks lowest so unclassified comments never outrank classified ones.
+const OCR_SEVERITY_RANK: Record<string, number> = {
+    critical: 4,
+    high: 3,
+    medium: 2,
+    low: 1
+};
+
+export function ocrSeverityRank(severity?: string): number {
+    if (!severity) {
+        return 0;
+    }
+    return OCR_SEVERITY_RANK[severity.toLowerCase()] ?? 0;
+}
+
+// Byte-matches the badge format used by OCR's own GitHub Action (buildBadge), so the
+// same comment reads consistently whether posted via GitHub or this Azure DevOps task.
+export function buildOcrCommentBadge(comment: Pick<OcrReviewComment, 'category' | 'severity'>): string {
+    const category = comment.category?.trim();
+    const severity = comment.severity?.trim();
+    if (category && severity) {
+        return `[${category} · ${severity}]`;
+    }
+    if (category) {
+        return `[${category}]`;
+    }
+    if (severity) {
+        return `[${severity}]`;
+    }
+    return '';
+}
 
 function normalizeRepoPath(filePath: string): string {
     return filePath
@@ -243,11 +279,16 @@ function normalizeComment(raw: any): OcrReviewComment | null {
         comment += `\n\n**Suggested change:**\n\`\`\`\n${suggestionCode}\n\`\`\``;
     }
 
+    const category = extractText(raw?.category)?.toLowerCase();
+    const severity = extractText(raw?.severity)?.toLowerCase();
+
     return {
         fileName,
         startLine,
         endLine,
-        comment
+        comment,
+        ...(category ? { category } : {}),
+        ...(severity ? { severity } : {})
     };
 }
 

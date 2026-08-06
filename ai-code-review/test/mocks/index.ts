@@ -151,11 +151,15 @@ export class MockManager {
             filePriorities: []
         });
 
-        vi.doMock('../../ocrReview', () => ({
-            OcrReviewAdapter: vi.fn().mockImplementation(() => ({
-                review: vi.fn().mockResolvedValue(JSON.parse(ocrResult))
-            }))
-        }));
+        vi.doMock('../../ocrReview', async (importOriginal) => {
+            const actual = await importOriginal<typeof import('../../ocrReview')>();
+            return {
+                ...actual,
+                OcrReviewAdapter: vi.fn().mockImplementation(() => ({
+                    review: vi.fn().mockResolvedValue(JSON.parse(ocrResult))
+                }))
+            };
+        });
     }
 
     static resetMocks() {
