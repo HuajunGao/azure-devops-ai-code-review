@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('node-fetch', () => ({ default: vi.fn() }));
+
 // Ensure task-lib variables are available for PullRequest constructor.
 import './mock-task-lib';
 import { PullRequest } from '../pullrequest';
+import fetchMock from 'node-fetch';
 
 describe('PullRequest metadata helpers', () => {
     it('appends parseable ai-review metadata with normalized fields', () => {
@@ -97,5 +100,48 @@ describe('PullRequest metadata helpers', () => {
         expect(second).toEqual({ threadId: 2, commentId: 202 });
         expect(pr.GetThreads).toHaveBeenCalledTimes(1);
         expect(pr.GetComments).toHaveBeenCalledTimes(2);
+    });
+
+    it('fetches the PR title/description via GetPullRequestInfo', async () => {
+        const pr = new PullRequest() as any;
+        (fetchMock as any).mockResolvedValueOnce({
+            ok: true,
+            json: vi.fn().mockResolvedValue({ title: 'Fix null check', description: 'Adds a guard for the null case.' })
+        });
+
+        const info = await pr.GetPullRequestInfo();
+
+        expect(info).toEqual({ title: 'Fix null check', description: 'Adds a guard for the null case.' });
+    });
+
+    it('returns null from GetPullRequestInfo when the PR details request fails', async () => {
+        const pr = new PullRequest() as any;
+        (fetchMock as any).mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Server Error' });
+
+        const info = await pr.GetPullRequestInfo();
+
+        expect(info).toBeNull();
+    });
+
+    it('clears the thread cache after successfully resolving a thread', async () => {
+        const pr = new PullRequest() as any;
+        (fetchMock as any).mockResolvedValueOnce({ ok: true });
+        const clearSpy = vi.spyOn(pr, 'clearThreadCaches');
+
+        const result = await pr.ResolveThread(123, 2);
+
+        expect(result).toBe(true);
+        expect(clearSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not clear the thread cache when resolving a thread fails', async () => {
+        const pr = new PullRequest() as any;
+        (fetchMock as any).mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Server Error', text: vi.fn().mockResolvedValue('boom') });
+        const clearSpy = vi.spyOn(pr, 'clearThreadCaches');
+
+        const result = await pr.ResolveThread(123, 2);
+
+        expect(result).toBe(false);
+        expect(clearSpy).not.toHaveBeenCalled();
     });
 });

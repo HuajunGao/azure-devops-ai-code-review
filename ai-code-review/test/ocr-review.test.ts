@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { describe, expect, it, vi } from 'vitest';
-import { buildOcrCommentBadge, normalizeOcrReviewOutput, ocrSeverityRank, OcrReviewAdapter } from '../ocrReview';
+import { buildOcrCommentBadge, formatOcrFindingsForSummary, normalizeOcrReviewOutput, ocrSeverityRank, OcrReviewAdapter } from '../ocrReview';
 
 describe('OCR review adapter', () => {
     it('normalizes common OCR JSON payload shapes into inline comments', () => {
@@ -201,5 +201,40 @@ describe('OCR review adapter', () => {
         expect(buildOcrCommentBadge({ category: 'security' })).toBe('[security]');
         expect(buildOcrCommentBadge({ severity: 'critical' })).toBe('[critical]');
         expect(buildOcrCommentBadge({})).toBe('');
+    });
+
+    it('formats findings for a narrative summary prompt, grouped by file with badges and line ranges', () => {
+        const formatted = formatOcrFindingsForSummary([
+            { fileName: 'src/app.ts', startLine: 10, endLine: 10, comment: 'Null check missing.', category: 'bug', severity: 'high' },
+            { fileName: 'src/app.ts', startLine: 20, endLine: 25, comment: 'Consider extracting this   block.', category: undefined, severity: undefined },
+            { fileName: 'src/other.ts', startLine: 5, endLine: 5, comment: 'Style nit.', category: 'style', severity: 'low' }
+        ]);
+
+        expect(formatted).toBe(
+            '### src/app.ts\n' +
+            '- [bug · high] Line 10: Null check missing.\n' +
+            '- Lines 20-25: Consider extracting this block.\n\n' +
+            '### src/other.ts\n' +
+            '- [style · low] Line 5: Style nit.'
+        );
+    });
+
+    it('returns an empty string for formatOcrFindingsForSummary when there are no comments', () => {
+        expect(formatOcrFindingsForSummary([])).toBe('');
+    });
+
+    it('truncates an oversized findings block rather than growing unbounded', () => {
+        const hugeComments = Array.from({ length: 500 }, (_, i) => ({
+            fileName: 'src/big.ts',
+            startLine: i + 1,
+            endLine: i + 1,
+            comment: 'A fairly long finding description that repeats to pad out the total length considerably.'
+        }));
+
+        const formatted = formatOcrFindingsForSummary(hugeComments);
+
+        expect(formatted.length).toBeLessThan(6200);
+        expect(formatted).toContain('truncated');
+        expect(formatted).toContain('500 total findings');
     });
 });

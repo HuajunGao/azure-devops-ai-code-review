@@ -212,4 +212,12 @@ describe('Prior AI thread discovery', () => {
         expect((Main as any).overlapsExistingRange(13, 13, ranges)).toBe(true); // within default padding of 1
         expect((Main as any).overlapsExistingRange(20, 25, ranges)).toBe(false);
     });
+
+    it('hasChangedLineInRange matches a changed line within padding and rejects lines outside it', () => {
+        const changedLines = new Set([50]);
+
+        expect((Main as any).hasChangedLineInRange(48, 48, changedLines, 2)).toBe(true);
+        expect((Main as any).hasChangedLineInRange(53, 53, changedLines, 2)).toBe(false);
+        expect((Main as any).hasChangedLineInRange(10, 10, new Set(), 2)).toBe(false);
+    });
 });

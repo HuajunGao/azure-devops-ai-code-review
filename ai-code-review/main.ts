@@ -3,9 +3,40 @@ import { AzureOpenAI } from 'openai';
 import { ChatCompletion } from './chatCompletion';
 import { Repository } from './repository';
 import { PullRequest } from './pullrequest';
-import { OcrReviewAdapter, buildOcrCommentBadge, ocrSeverityRank } from './ocrReview';
+import { OcrReviewAdapter, OcrReviewComment, buildOcrCommentBadge, formatOcrFindingsForSummary, ocrSeverityRank } from './ocrReview';
 import { getBuildServiceName } from './utils/devops';
 import "@azure/openai/types";
+
+interface RunOcrReviewLegacySummaryOptions {
+    chatCompletion: ChatCompletion;
+    modelUsed: string;
+    mode: 'first' | 'followup';
+    previousSummaryContent: string | null;
+    fullNumberedDiff: string;
+    pullRequestTitle: string;
+    pullRequestDescription: string;
+    // Tokens already spent on follow-up review calls before runOcrReview was invoked,
+    // so the posted cost breakdown reflects the whole hybrid run, not just this call.
+    promptTokensSoFar: number;
+    completionTokensSoFar: number;
+}
+
+interface RunOcrReviewOptions {
+    baseRef: string;
+    headRef: string;
+    sourceRepoPath: string;
+    filesToReview: string[];
+    reviewContext: string;
+    additionalPrompts: string;
+    ocrCommand: string;
+    modelUsed: string;
+    extensionVersion: string;
+    addCostToComments: boolean;
+    maxCommentsPerFile: number;
+    promptTokensPricePerMillionTokens: number;
+    completionTokensPricePerMillionTokens: number;
+    legacySummary?: RunOcrReviewLegacySummaryOptions;
+}
 
 export class Main {
     private static _chatCompletion: ChatCompletion;
@@ -222,21 +253,156 @@ export class Main {
         return fileName.replace(/^\/+/, '');
     }
 
-    private static async runOcrReview(
-        baseRef: string,
-        headRef: string,
-        sourceRepoPath: string,
-        filesToReview: string[],
-        reviewContext: string,
-        additionalPrompts: string,
-        ocrCommand: string,
+    private static hasChangedLineInRange(startLine: number, endLine: number, changedLines: Set<number>, padding: number = 1): boolean {
+        if (changedLines.size === 0) {
+            return false;
+        }
+
+        const normalizedStart = Math.min(startLine, endLine) - padding;
+        const normalizedEnd = Math.max(startLine, endLine) + padding;
+        for (const line of changedLines) {
+            if (line >= normalizedStart && line <= normalizedEnd) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Joins each file's numbered diff into one text block, in the same "--- file ---"
+    // format the legacy summary/line-review prompts expect. Shared by the legacy
+    // engine's first/follow-up summary generation and the OCR-hybrid summary path.
+    private static async buildNumberedDiff(repository: Repository, files: string[]): Promise<string> {
+        let combined = '';
+        for (const file of files) {
+            const enhancedDiff = await repository.GetEnhancedDiff(file);
+            if (enhancedDiff.numberedDiff && enhancedDiff.numberedDiff.length > 0) {
+                const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
+                combined += `\n\n--- ${file} ---\n${numberedDiffText}`;
+                console.info(`Diff collected for ${file}: +${enhancedDiff.addedLines.length}/-${enhancedDiff.removedLines.length}`);
+            } else {
+                console.warn(`No enhanced diff content found for file: ${file}`);
+            }
+        }
+        return combined;
+    }
+
+    // Evaluates one file's prior AI comment threads against the latest diff and, when
+    // eligible, runs a follow-up review to acknowledge+resolve fixed issues or refine/add
+    // comments. Shared by the legacy engine's per-file line-review loop and the OCR-hybrid
+    // pre-pass — both need the same "was this already-flagged issue fixed by the latest
+    // push" logic regardless of which engine reviews fresh lines.
+    private static async runFollowUpReviewForFile(
+        fileToReview: string,
+        prevThreads: any[],
+        changedLineNumbers: Set<number>,
+        numberedDiffText: string,
+        fileReviewContext: string,
+        chatCompletion: ChatCompletion,
         modelUsed: string,
-        extensionVersion: string,
-        addCostToComments: boolean,
-        maxCommentsPerFile: number,
-        promptTokensPricePerMillionTokens: number,
-        completionTokensPricePerMillionTokens: number
-    ): Promise<void> {
+        extensionVersion: string
+    ): Promise<{ ranFollowUp: boolean; promptTokens: number; completionTokens: number }> {
+        if (prevThreads.length === 0) {
+            console.info(`FOLLOW-UP: No prior AI threads for ${fileToReview}; running normal line-by-line review.`);
+            return { ranFollowUp: false, promptTokens: 0, completionTokens: 0 };
+        }
+
+        const eligibleThreads = prevThreads.filter((thread: any) => {
+            if (typeof thread?.id !== 'number') {
+                return false;
+            }
+
+            // Only active threads are eligible for automated follow-up resolution.
+            if (!this.isThreadActive(thread)) {
+                return false;
+            }
+
+            const startLine = thread?.threadContext?.rightFileStart?.line ?? thread?.threadContext?.leftFileStart?.line;
+            const rawEndLine = thread?.threadContext?.rightFileEnd?.line ?? thread?.threadContext?.leftFileEnd?.line;
+            if (typeof startLine !== 'number' || typeof rawEndLine !== 'number') {
+                return false;
+            }
+
+            // rightFileEnd can be exclusive in some payloads. Check both.
+            const endLineCandidates = [rawEndLine, rawEndLine - 1]
+                .filter((line, index, arr) => Number.isFinite(line) && arr.indexOf(line) === index);
+            return endLineCandidates.some((endLine) =>
+                Main.hasChangedLineInRange(startLine, endLine, changedLineNumbers, 2)
+            );
+        });
+
+        if (eligibleThreads.length === 0) {
+            console.info(`FOLLOW-UP: ${fileToReview} has prior AI threads (${prevThreads.length}), but none touch changed lines. Keeping existing threads unchanged.`);
+            return { ranFollowUp: false, promptTokens: 0, completionTokens: 0 };
+        }
+
+        console.info(`FOLLOW-UP: Running follow-up review for ${fileToReview} (eligible threads: ${eligibleThreads.length}/${prevThreads.length})`);
+        // Build structured thread input for the model
+        const priorThreadsStructured = eligibleThreads.map((t: any) => {
+            const startLine = t?.threadContext?.rightFileStart?.line ?? t?.threadContext?.leftFileStart?.line;
+            const endLine = t?.threadContext?.rightFileEnd?.line ?? t?.threadContext?.leftFileEnd?.line;
+            const comments = Array.isArray(t?.comments) ? t.comments.filter((c: any) => !!c?.content).map((c: any) => String(c.content)) : [];
+            return {
+                threadId: t.id,
+                startLine: typeof startLine === 'number' ? startLine : undefined,
+                endLine: typeof endLine === 'number' ? endLine : undefined,
+                comments
+            };
+        });
+
+        const followUp = await chatCompletion.PerformFollowUpReview(priorThreadsStructured, numberedDiffText, fileToReview, fileReviewContext);
+
+        const allowedThreadIds = new Set<number>(eligibleThreads.map((thread: any) => thread.id));
+        const acknowledgements = followUp.acknowledgements.filter(ack => allowedThreadIds.has(ack.threadId));
+        const resolvedThreadIds = followUp.resolvedThreadIds.filter(threadId => allowedThreadIds.has(threadId));
+
+        // For acknowledged/resolved threads, post acknowledgement and resolve
+        for (const ack of acknowledgements) {
+            const thread = eligibleThreads.find((t: any) => t.id === ack.threadId);
+            if (!thread) continue;
+            const parentId = Array.isArray(thread?.comments) && thread.comments.length > 0
+                ? thread.comments[thread.comments.length - 1].id
+                : undefined;
+            console.info(`FOLLOW-UP: Acknowledging and resolving thread ${ack.threadId}`);
+            if (ack.message && ack.message.trim().length > 0) {
+                await this._pullRequest.ReplyToThread(ack.threadId, ack.message, parentId, {
+                    model: modelUsed,
+                    extensionVersion,
+                    kind: 'followup-reply'
+                });
+            }
+            await this._pullRequest.ResolveThread(ack.threadId, 2);
+        }
+
+        // Resolve any additional threads flagged as resolved (without acknowledgement text)
+        const ackedThreadIds = new Set(acknowledgements.map(a => a.threadId));
+        for (const resolvedId of resolvedThreadIds) {
+            if (ackedThreadIds.has(resolvedId)) continue;
+            console.info(`FOLLOW-UP: Resolving thread ${resolvedId} (no acknowledgement message).`);
+            await this._pullRequest.ResolveThread(resolvedId, 2);
+        }
+
+        // Do NOT reply to unresolved threads; leave them as-is
+
+        // Post follow-up comments either as replies on existing threads or as fresh PR comments.
+        if (followUp.newComments && followUp.newComments.length > 0) {
+            for (const nc of followUp.newComments) {
+                if (nc.startLine > 0 && nc.endLine > 0 && nc.comment && nc.comment.indexOf('NO_COMMENT') < 0) {
+                    await this.postFollowUpComment(fileToReview, eligibleThreads, nc, modelUsed, extensionVersion);
+                }
+            }
+        }
+
+        return { ranFollowUp: true, promptTokens: followUp.promptTokens, completionTokens: followUp.completionTokens };
+    }
+
+    private static async runOcrReview(options: RunOcrReviewOptions): Promise<void> {
+        const {
+            baseRef, headRef, sourceRepoPath, filesToReview, reviewContext, additionalPrompts,
+            ocrCommand, modelUsed, extensionVersion, addCostToComments, maxCommentsPerFile,
+            promptTokensPricePerMillionTokens, completionTokensPricePerMillionTokens, legacySummary
+        } = options;
+
         const allowedFiles = new Set(filesToReview.map(fileName => Main.normalizeCommentPath(fileName)));
         const ocrBackground = [reviewContext, additionalPrompts.trim()].filter(part => part.trim().length > 0).join('\n\n');
 
@@ -295,8 +461,49 @@ export class Main {
             }
         }
 
-        if (reviewResult.summary && reviewResult.summary.indexOf('NO_COMMENT') < 0) {
-            let summaryComment = reviewResult.summary;
+        // Prefer a narrative summary from the legacy Azure OpenAI engine (grounded in OCR's
+        // own findings + the PR's title/description) when the hybrid summary is enabled;
+        // fall back to OCR's own short run summary if it's disabled or the call fails.
+        let baseSummaryText: string | null = null;
+        let legacyNarrativeUsed = false;
+        let legacySummaryPromptTokens = 0;
+        let legacySummaryCompletionTokens = 0;
+
+        if (legacySummary) {
+            const findingsText = formatOcrFindingsForSummary(dedupedComments as OcrReviewComment[]);
+            const contextParts = [
+                reviewContext,
+                (legacySummary.pullRequestTitle || legacySummary.pullRequestDescription)
+                    ? `## Pull Request description (author-provided)\nTitle: ${legacySummary.pullRequestTitle || '(none)'}\n${legacySummary.pullRequestDescription || ''}`.trim()
+                    : '',
+                findingsText
+                    ? `## Automated line-level findings (already posted as inline PR comments by OCR — summarize themes/counts, do not restate each one)\n${findingsText}`
+                    : ''
+            ].filter(part => part.trim().length > 0).join('\n\n');
+
+            try {
+                const legacySummaryResult = legacySummary.mode === 'first'
+                    ? await legacySummary.chatCompletion.GenerateSummary(legacySummary.fullNumberedDiff, 'Full Enhanced Diff', contextParts)
+                    : await legacySummary.chatCompletion.GenerateIncrementalSummary(legacySummary.fullNumberedDiff, legacySummary.previousSummaryContent, 'Incremental Changes', contextParts);
+
+                legacySummaryPromptTokens = legacySummaryResult.promptTokens;
+                legacySummaryCompletionTokens = legacySummaryResult.completionTokens;
+
+                if (legacySummaryResult.summary && legacySummaryResult.summary.indexOf('NO_COMMENT') < 0) {
+                    baseSummaryText = legacySummaryResult.summary;
+                    legacyNarrativeUsed = true;
+                }
+            } catch (error) {
+                console.error(`Failed to generate narrative summary via the Azure OpenAI hybrid path; falling back to OCR's own summary: ${error}`);
+            }
+        }
+
+        if (baseSummaryText === null && reviewResult.summary && reviewResult.summary.indexOf('NO_COMMENT') < 0) {
+            baseSummaryText = reviewResult.summary;
+        }
+
+        if (baseSummaryText !== null) {
+            let summaryComment = baseSummaryText;
 
             if (reviewResult.status && reviewResult.status !== 'success') {
                 const errorCount = reviewResult.warnings.filter(w => w.type === 'subtask_error').length;
@@ -310,23 +517,30 @@ export class Main {
             }
 
             if (addCostToComments) {
-                if (reviewResult.tokenUsage && (promptTokensPricePerMillionTokens !== 0 || completionTokensPricePerMillionTokens !== 0)) {
-                    const { inputTokens, outputTokens } = reviewResult.tokenUsage;
-                    const promptTokensCost = inputTokens * (promptTokensPricePerMillionTokens / 1000000);
-                    const completionTokensCost = outputTokens * (completionTokensPricePerMillionTokens / 1000000);
-                    const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
-                    summaryComment += `\n\n💰 _It cost $${totalCostString} to create this review (${modelUsed})_`;
-                    summaryComment += `\n💵 Input Tokens: ${inputTokens} (${promptTokensCost.toFixed(6)} $)`;
-                    summaryComment += `\n💵 Output Tokens: ${outputTokens} (${completionTokensCost.toFixed(6)} $)`;
-                } else if (reviewResult.tokenUsage) {
-                    const { inputTokens, outputTokens, totalTokens } = reviewResult.tokenUsage;
-                    summaryComment += `\n\n🤖 _Review engine: ${modelUsed}; ${totalTokens} tokens used (${inputTokens} in / ${outputTokens} out); configure token pricing inputs to see cost._`;
+                const ocrTokens = reviewResult.tokenUsage;
+                const legacyInputTokens = legacySummary ? legacySummary.promptTokensSoFar + legacySummaryPromptTokens : 0;
+                const legacyOutputTokens = legacySummary ? legacySummary.completionTokensSoFar + legacySummaryCompletionTokens : 0;
+                const totalInputTokens = (ocrTokens?.inputTokens ?? 0) + legacyInputTokens;
+                const totalOutputTokens = (ocrTokens?.outputTokens ?? 0) + legacyOutputTokens;
+                const engineLabel = legacySummary ? `${modelUsed} + ${legacySummary.modelUsed}` : modelUsed;
+
+                if (totalInputTokens > 0 || totalOutputTokens > 0) {
+                    if (promptTokensPricePerMillionTokens !== 0 || completionTokensPricePerMillionTokens !== 0) {
+                        const promptTokensCost = totalInputTokens * (promptTokensPricePerMillionTokens / 1000000);
+                        const completionTokensCost = totalOutputTokens * (completionTokensPricePerMillionTokens / 1000000);
+                        const totalCostString = (promptTokensCost + completionTokensCost).toFixed(6);
+                        summaryComment += `\n\n💰 _It cost $${totalCostString} to create this review (${engineLabel})_`;
+                        summaryComment += `\n💵 Input Tokens: ${totalInputTokens} (${promptTokensCost.toFixed(6)} $)`;
+                        summaryComment += `\n💵 Output Tokens: ${totalOutputTokens} (${completionTokensCost.toFixed(6)} $)`;
+                    } else {
+                        summaryComment += `\n\n🤖 _Review engine: ${engineLabel}; ${totalInputTokens + totalOutputTokens} tokens used (${totalInputTokens} in / ${totalOutputTokens} out); configure token pricing inputs to see cost._`;
+                    }
                 } else {
-                    summaryComment += `\n\n🤖 _Review engine: ${modelUsed}; token usage was not reported by OCR for this run._`;
+                    summaryComment += `\n\n🤖 _Review engine: ${engineLabel}; token usage was not reported for this run._`;
                 }
             }
 
-            console.info('Completed summary review from OCR output');
+            console.info(legacyNarrativeUsed ? 'Completed narrative summary via the Azure OpenAI hybrid path.' : 'Completed summary review from OCR output.');
             const existingSummary = Main.findLatestSummaryComment(threads, buildServiceName);
             if (existingSummary) {
                 console.info(`Updating existing OCR summary comment (thread ${existingSummary.threadId}) instead of posting a new one.`);
@@ -395,10 +609,17 @@ export class Main {
         const extensionVersion = '5.1.3';
         const reviewEngine = (tl.getInput('reviewEngine', false) || 'azureOpenAI').trim();
         const isOcrEngine = reviewEngine.toLowerCase() === 'ocr';
-        // Azure OpenAI inputs are only needed when it is the active review engine; OCR brings its own LLM config.
-        const endpointUrl = tl.getInput('azureOpenAiDeploymentEndpointUrl', !isOcrEngine) ?? '';
-        const apiKey = tl.getInput('azureOpenAiApiKey', !isOcrEngine) ?? '';
-        const apiVersion = tl.getInput('azureOpenAiApiVersion', !isOcrEngine) ?? '';
+        const ocrSummaryEngine = (tl.getInput('ocrSummaryEngine', false) || 'ocr').trim();
+        // Hybrid mode: OCR still does line-by-line, but the legacy Azure OpenAI engine writes
+        // the narrative summary (grounded in OCR's findings + PR notes) and runs follow-up
+        // review on prior AI comment threads. Requires Azure OpenAI creds even under OCR.
+        const useLegacySummaryForOcr = isOcrEngine && ocrSummaryEngine.toLowerCase() === 'azureopenai';
+        // Azure OpenAI inputs are needed for the legacy engine, or for OCR when it's using the
+        // legacy engine's hybrid summary/follow-up review; OCR alone brings its own LLM config.
+        const requireAzureOpenAiCreds = !isOcrEngine || useLegacySummaryForOcr;
+        const endpointUrl = tl.getInput('azureOpenAiDeploymentEndpointUrl', requireAzureOpenAiCreds) ?? '';
+        const apiKey = tl.getInput('azureOpenAiApiKey', requireAzureOpenAiCreds) ?? '';
+        const apiVersion = tl.getInput('azureOpenAiApiVersion', requireAzureOpenAiCreds) ?? '';
         const fileExtensions = tl.getInput('fileExtensions', false);
         const filesToExclude = tl.getInput('fileExcludes', false);
         const foldersToExclude = tl.getInput('folderExcludes', false);
@@ -462,22 +683,6 @@ export class Main {
             const filePriorityLevel = priorityLevels[filePriority as keyof typeof priorityLevels] || 0;
             const minPriorityLevel = priorityLevels[lowestPriority as keyof typeof priorityLevels] || 3;
             return filePriorityLevel >= minPriorityLevel;
-        }
-
-        function hasChangedLineInRange(startLine: number, endLine: number, changedLines: Set<number>, padding: number = 1): boolean {
-            if (changedLines.size === 0) {
-                return false;
-            }
-
-            const normalizedStart = Math.min(startLine, endLine) - padding;
-            const normalizedEnd = Math.max(startLine, endLine) + padding;
-            for (const line of changedLines) {
-                if (line >= normalizedStart && line <= normalizedEnd) {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         function parsePositiveIntInput(name: string, fallback: number): number {
@@ -597,6 +802,44 @@ export class Main {
             console.info(`No repository review context found for summary.`);
         }
 
+        // Instantiate the Azure OpenAI client + ChatCompletion once, whenever the legacy engine
+        // is active (either as the primary review engine, or as the OCR-hybrid summary/follow-up
+        // engine). Under the OCR hybrid, line-level detail already comes from OCR, so the summary
+        // is kept compact regardless of enableLineByLineReview.
+        let legacyChatCompletion: ChatCompletion | null = null;
+        let legacyModelUsed = 'Unknown';
+        if (requireAzureOpenAiCreds) {
+            const client = new AzureOpenAI({
+                endpoint: endpointUrl,
+                apiKey: apiKey,
+                apiVersion: apiVersion,
+            });
+
+            try {
+                legacyModelUsed = getDeploymentName(endpointUrl);
+            } catch (error) {
+                console.warn(`Failed to extract deployment name from URL: ${error}`);
+                legacyModelUsed = "Unknown";
+            }
+
+            console.info("Deployment Name:", legacyModelUsed);
+            console.info(`Model Reasoning Effort: ${modelReasoningEffort ?? 'default'}`);
+
+            legacyChatCompletion = new ChatCompletion(
+                client,
+                tl.getBoolInput('reviewBugs', true),
+                tl.getBoolInput('reviewPerformance', true),
+                tl.getBoolInput('reviewBestPractices', true),
+                additionalPrompts,
+                maxTokens,
+                modelTop_p,
+                modelTemperature,
+                modelReasoningEffort,
+                filesToReview.length,
+                isOcrEngine ? true : enableLineByLineReview
+            );
+        }
+
         if (isOcrEngine) {
             const targetBranchName = tl.getVariable('System.PullRequest.TargetBranchName')
                 ?? tl.getVariable('System.PullRequest.TargetBranch')?.replace('refs/heads/', '');
@@ -610,57 +853,90 @@ export class Main {
                 await this._pullRequest.DeleteComments();
             }
 
-            await this.runOcrReview(
-                `origin/${targetBranchName}`,
-                'HEAD',
+            let legacySummaryOptions: RunOcrReviewLegacySummaryOptions | undefined;
+            if (useLegacySummaryForOcr && legacyChatCompletion) {
+                const prInfo = await this._pullRequest.GetPullRequestInfo();
+                let legacyPromptTokensSoFar = 0;
+                let legacyCompletionTokensSoFar = 0;
+
+                // FOLLOW-UP: resolve/reply on prior threads whose issues the latest push may have
+                // fixed, before OCR re-reviews the (already-narrowed) changed files from scratch.
+                if (mode === 'followup' && enableFollowUpReview) {
+                    for (const fileToReview of filesToReview) {
+                        const prevThreads = previousAiThreadsByFile.get(fileToReview) || [];
+                        if (prevThreads.length === 0) {
+                            continue;
+                        }
+                        try {
+                            const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
+                            if (!enhancedDiff.diff || enhancedDiff.diff.trim().length === 0) {
+                                continue;
+                            }
+                            const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
+                            const changedLineNumbers = new Set<number>(enhancedDiff.addedLines.map(line => line.lineNumber));
+                            const repositoryContextForFile = includeRepoContext
+                                ? this._repository.GetRepositoryReviewContext(fileToReview, repoInstructionFiles, true, Math.floor(repoContextCharacterBudget * 0.65))
+                                : '';
+                            const currentFileContext = includeRepoContext
+                                ? this._repository.GetCurrentFileContext(fileToReview, Array.from(changedLineNumbers), fileContextLines, Math.floor(repoContextCharacterBudget * 0.35))
+                                : '';
+                            const fileReviewContext = [
+                                repositoryContextForFile,
+                                currentFileContext ? `### Current file context: ${fileToReview}\n${currentFileContext}` : ''
+                            ].filter(part => part.trim().length > 0).join('\n\n');
+
+                            const followUpOutcome = await Main.runFollowUpReviewForFile(
+                                fileToReview,
+                                prevThreads,
+                                changedLineNumbers,
+                                numberedDiffText,
+                                fileReviewContext,
+                                legacyChatCompletion,
+                                legacyModelUsed,
+                                extensionVersion
+                            );
+                            legacyPromptTokensSoFar += followUpOutcome.promptTokens;
+                            legacyCompletionTokensSoFar += followUpOutcome.completionTokens;
+                        } catch (error) {
+                            console.error(`Error running follow-up review for ${fileToReview} under the OCR engine: ${error}`);
+                        }
+                    }
+                }
+
+                legacySummaryOptions = {
+                    chatCompletion: legacyChatCompletion,
+                    modelUsed: legacyModelUsed,
+                    mode,
+                    previousSummaryContent,
+                    fullNumberedDiff: await Main.buildNumberedDiff(this._repository, filesToReview),
+                    pullRequestTitle: prInfo?.title ?? '',
+                    pullRequestDescription: prInfo?.description ?? '',
+                    promptTokensSoFar: legacyPromptTokensSoFar,
+                    completionTokensSoFar: legacyCompletionTokensSoFar
+                };
+            }
+
+            await this.runOcrReview({
+                baseRef: `origin/${targetBranchName}`,
+                headRef: 'HEAD',
                 sourceRepoPath,
                 filesToReview,
-                summaryReviewContext,
+                reviewContext: summaryReviewContext,
                 additionalPrompts,
                 ocrCommand,
-                'OCR',
+                modelUsed: 'OCR',
                 extensionVersion,
                 addCostToComments,
-                ocrMaxCommentsPerFile,
+                maxCommentsPerFile: ocrMaxCommentsPerFile,
                 promptTokensPricePerMillionTokens,
-                completionTokensPricePerMillionTokens
-            );
+                completionTokensPricePerMillionTokens,
+                legacySummary: legacySummaryOptions
+            });
             return;
         }
 
-        // Initialize Azure OpenAI client
-        const client = new AzureOpenAI({
-            endpoint: endpointUrl,
-            apiKey: apiKey,
-            apiVersion: apiVersion,
-        });
-
-        let modelUsed = "";
-        try {
-            // Keep track of the model used (on reviews and log)
-            modelUsed = getDeploymentName(endpointUrl);
-        } catch (error) {
-            console.warn(`Failed to extract deployment name from URL: ${error}`);
-            modelUsed = "Unknown";
-        }
-
-        console.info("Deployment Name:", modelUsed);
-        console.info(`Model Reasoning Effort: ${modelReasoningEffort ?? 'default'}`);
-
-        // Instantiate ChatCompletion to manage code review interactions
-        this._chatCompletion = new ChatCompletion(
-            client,
-            tl.getBoolInput('reviewBugs', true),
-            tl.getBoolInput('reviewPerformance', true),
-            tl.getBoolInput('reviewBestPractices', true),
-            additionalPrompts,
-            maxTokens,
-            modelTop_p,
-            modelTemperature,
-            modelReasoningEffort,
-            filesToReview.length,
-            enableLineByLineReview
-        );
+        this._chatCompletion = legacyChatCompletion!;
+        const modelUsed = legacyModelUsed;
 
         // Clear existing comments based on mode
         if (mode === 'first') {
@@ -689,16 +965,7 @@ export class Main {
             console.info('FIRST-ITERATION: Generating summary for all files using enhanced numbered diff...');
             let fullNumberedDiff = '';
             try {
-                for (const fileToReview of filesToReview) {
-                    const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
-                    if (enhancedDiff.numberedDiff && enhancedDiff.numberedDiff.length > 0) {
-                        const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
-                        fullNumberedDiff += `\n\n--- ${fileToReview} ---\n${numberedDiffText}`;
-                        console.info(`Diff collected for ${fileToReview}: +${enhancedDiff.addedLines.length}/-${enhancedDiff.removedLines.length}`);
-                    } else {
-                        console.warn(`No enhanced diff content found for file: ${fileToReview}`);
-                    }
-                }
+                fullNumberedDiff = await Main.buildNumberedDiff(this._repository, filesToReview);
                 if (!fullNumberedDiff || fullNumberedDiff.trim().length === 0) {
                     console.info('No diff content found in any files.');
                     tl.setResult(tl.TaskResult.Skipped, 'No code changes to review.');
@@ -722,14 +989,7 @@ export class Main {
             console.info('FOLLOW-UP: Generating incremental summary for changed files only...');
             let incrementalNumberedDiff = '';
             try {
-                for (const fileToReview of filesToReview) {
-                    const enhancedDiff = await this._repository.GetEnhancedDiff(fileToReview);
-                    if (enhancedDiff.numberedDiff && enhancedDiff.numberedDiff.length > 0) {
-                        const numberedDiffText = enhancedDiff.numberedDiff.join('\n');
-                        incrementalNumberedDiff += `\n\n--- ${fileToReview} ---\n${numberedDiffText}`;
-                        console.info(`Incremental diff collected for ${fileToReview}: +${enhancedDiff.addedLines.length}/-${enhancedDiff.removedLines.length}`);
-                    }
-                }
+                incrementalNumberedDiff = await Main.buildNumberedDiff(this._repository, filesToReview);
                 if (!incrementalNumberedDiff || incrementalNumberedDiff.trim().length === 0) {
                     console.info('No changes detected since last iteration. Skipping review.');
                     tl.setResult(tl.TaskResult.Skipped, 'No incremental changes to review.');
@@ -817,98 +1077,21 @@ export class Main {
                     // FOLLOW-UP mode: run follow-up early when there is prior AI feedback
                     if (mode === 'followup' && enableFollowUpReview) {
                         const prevThreads = previousAiThreadsByFile.get(fileToReview) || [];
-                        if (prevThreads.length > 0) {
-                            const eligibleThreads = prevThreads.filter((thread: any) => {
-                                if (typeof thread?.id !== 'number') {
-                                    return false;
-                                }
-
-                                // Only active threads are eligible for automated follow-up resolution.
-                                if (!this.isThreadActive(thread)) {
-                                    return false;
-                                }
-
-                                const startLine = thread?.threadContext?.rightFileStart?.line ?? thread?.threadContext?.leftFileStart?.line;
-                                const rawEndLine = thread?.threadContext?.rightFileEnd?.line ?? thread?.threadContext?.leftFileEnd?.line;
-                                if (typeof startLine !== 'number' || typeof rawEndLine !== 'number') {
-                                    return false;
-                                }
-
-                                // rightFileEnd can be exclusive in some payloads. Check both.
-                                const endLineCandidates = [rawEndLine, rawEndLine - 1]
-                                    .filter((line, index, arr) => Number.isFinite(line) && arr.indexOf(line) === index);
-                                return endLineCandidates.some((endLine) =>
-                                    hasChangedLineInRange(startLine, endLine, changedLineNumbers, 2)
-                                );
-                            });
-
-                            if (eligibleThreads.length > 0) {
-                                console.info(`FOLLOW-UP: Running follow-up review for ${fileToReview} (eligible threads: ${eligibleThreads.length}/${prevThreads.length})`);
-                                // Build structured thread input for the model
-                                const priorThreadsStructured = eligibleThreads.map((t: any) => {
-                                    const startLine = t?.threadContext?.rightFileStart?.line ?? t?.threadContext?.leftFileStart?.line;
-                                    const endLine = t?.threadContext?.rightFileEnd?.line ?? t?.threadContext?.leftFileEnd?.line;
-                                    const comments = Array.isArray(t?.comments) ? t.comments.filter((c: any) => !!c?.content).map((c: any) => String(c.content)) : [];
-                                    return {
-                                        threadId: t.id,
-                                        startLine: typeof startLine === 'number' ? startLine : undefined,
-                                        endLine: typeof endLine === 'number' ? endLine : undefined,
-                                        comments
-                                    };
-                                });
-
-                                const followUp = await this._chatCompletion.PerformFollowUpReview(priorThreadsStructured, numberedDiffText, fileToReview, fileReviewContext);
-                                promptTokensTotal += followUp.promptTokens;
-                                completionTokensTotal += followUp.completionTokens;
-
-                                const allowedThreadIds = new Set<number>(eligibleThreads.map((thread: any) => thread.id));
-                                const acknowledgements = followUp.acknowledgements.filter(ack => allowedThreadIds.has(ack.threadId));
-                                const resolvedThreadIds = followUp.resolvedThreadIds.filter(threadId => allowedThreadIds.has(threadId));
-
-                                // For acknowledged/resolved threads, post acknowledgement and resolve
-                                for (const ack of acknowledgements) {
-                                    const thread = eligibleThreads.find((t: any) => t.id === ack.threadId);
-                                    if (!thread) continue;
-                                    const parentId = Array.isArray(thread?.comments) && thread.comments.length > 0
-                                        ? thread.comments[thread.comments.length - 1].id
-                                        : undefined;
-                                    console.info(`FOLLOW-UP: Acknowledging and resolving thread ${ack.threadId}`);
-                                    if (ack.message && ack.message.trim().length > 0) {
-                                        await this._pullRequest.ReplyToThread(ack.threadId, ack.message, parentId, {
-                                            model: modelUsed,
-                                            extensionVersion,
-                                            kind: 'followup-reply'
-                                        });
-                                    }
-                                    await this._pullRequest.ResolveThread(ack.threadId, 2);
-                                }
-
-                                // Resolve any additional threads flagged as resolved (without acknowledgement text)
-                                const ackedThreadIds = new Set(acknowledgements.map(a => a.threadId));
-                                for (const resolvedId of resolvedThreadIds) {
-                                    if (ackedThreadIds.has(resolvedId)) continue;
-                                    console.info(`FOLLOW-UP: Resolving thread ${resolvedId} (no acknowledgement message).`);
-                                    await this._pullRequest.ResolveThread(resolvedId, 2);
-                                }
-
-                                // Do NOT reply to unresolved threads; leave them as-is
-
-                                // Post follow-up comments either as replies on existing threads or as fresh PR comments.
-                                if (followUp.newComments && followUp.newComments.length > 0) {
-                                    for (const nc of followUp.newComments) {
-                                        if (nc.startLine > 0 && nc.endLine > 0 && nc.comment && nc.comment.indexOf('NO_COMMENT') < 0) {
-                                            await this.postFollowUpComment(fileToReview, eligibleThreads, nc, modelUsed, extensionVersion);
-                                        }
-                                    }
-                                }
-
-                                // Skip normal line-by-line for files where follow-up processing ran.
-                                continue;
-                            }
-
-                            console.info(`FOLLOW-UP: ${fileToReview} has prior AI threads (${prevThreads.length}), but none touch changed lines. Keeping existing threads unchanged.`);
-                        } else {
-                            console.info(`FOLLOW-UP: No prior AI threads for ${fileToReview}; running normal line-by-line review.`);
+                        const followUpOutcome = await Main.runFollowUpReviewForFile(
+                            fileToReview,
+                            prevThreads,
+                            changedLineNumbers,
+                            numberedDiffText,
+                            fileReviewContext,
+                            this._chatCompletion,
+                            modelUsed,
+                            extensionVersion
+                        );
+                        promptTokensTotal += followUpOutcome.promptTokens;
+                        completionTokensTotal += followUpOutcome.completionTokens;
+                        if (followUpOutcome.ranFollowUp) {
+                            // Skip normal line-by-line for files where follow-up processing ran.
+                            continue;
                         }
                     }
 
