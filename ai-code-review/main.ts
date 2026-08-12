@@ -606,7 +606,7 @@ export class Main {
         }
 
         // Retrieve necessary inputs for Azure OpenAI configuration
-        const extensionVersion = '5.1.3';
+        const extensionVersion = '5.1.4';
         const reviewEngine = (tl.getInput('reviewEngine', false) || 'azureOpenAI').trim();
         const isOcrEngine = reviewEngine.toLowerCase() === 'ocr';
         const ocrSummaryEngine = (tl.getInput('ocrSummaryEngine', false) || 'ocr').trim();
