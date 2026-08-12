@@ -58,6 +58,7 @@ originalModule.getInput = function (name: string, required?: boolean) {
         includeRepoContext: process.env['TEST_INCLUDE_REPO_CONTEXT'] || 'true',
         reviewEngine: process.env['TEST_REVIEW_ENGINE'] || 'azureOpenAI',
         ocrCommand: process.env['TEST_OCR_COMMAND'] || 'ocr',
+        ocrSummaryEngine: process.env['TEST_OCR_SUMMARY_ENGINE'] || 'ocr',
         repoContextMaxTokens: process.env['TEST_REPO_CONTEXT_MAX_TOKENS'] || '6000',
         fileContextLines: process.env['TEST_FILE_CONTEXT_LINES'] || '80',
         promptTokensPricePerMillionTokens: process.env['PROMPT_TOKENS_PRICE'] || '0',

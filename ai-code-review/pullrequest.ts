@@ -87,6 +87,22 @@ export class PullRequest {
         return await response.json();
     }
 
+    /**
+     * The PR's own title/description as written by the author — used to ground a
+     * generated summary in the author's stated intent rather than the diff alone.
+     */
+    public async GetPullRequestInfo(): Promise<{ title: string; description: string } | null> {
+        const details = await this.getPullRequestDetails();
+        if (!details) {
+            return null;
+        }
+
+        return {
+            title: typeof details.title === 'string' ? details.title : '',
+            description: typeof details.description === 'string' ? details.description : ''
+        };
+    }
+
     public async getIterations(): Promise<any> {
         if (this._cachedIterations) {
             return this._cachedIterations;
@@ -618,6 +634,10 @@ export class PullRequest {
             if (!response.ok) {
                 const responseText = await response.text();
                 tl.warning(`Failed to resolve thread ${threadId}: ${response.status} ${response.statusText}: ${responseText}`);
+            } else {
+                // The cached thread list still shows the pre-resolve status; clear it so a
+                // subsequent GetThreads() call (e.g. OCR's active-thread dedup) reflects reality.
+                this.clearThreadCaches();
             }
             return response.ok;
         } catch (error) {

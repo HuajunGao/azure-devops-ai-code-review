@@ -147,6 +147,38 @@ describe('AI Code Review - Local Tests', () => {
             expect(result.logs.join('\n')).toContain('OCR review engine selected');
             expect(result.logs.join('\n')).toContain('Completed summary review from OCR output');
         }, 30000);
+
+        it('should use the legacy Azure OpenAI engine for a narrative summary when ocrSummaryEngine is azureOpenAI', async () => {
+            const runner = new TestRunner();
+            runners.push(runner);
+
+            const result = await runner.runWithConfig({
+                envOverrides: {
+                    TEST_REVIEW_ENGINE: 'ocr',
+                    TEST_OCR_COMMAND: 'ocr',
+                    TEST_OCR_SUMMARY_ENGINE: 'azureOpenAI',
+                    TEST_ITERATION_COUNT: '1',
+                    TEST_OCR_RESULT: JSON.stringify({
+                        summary: 'OCR summary for the PR.',
+                        comments: [
+                            {
+                                fileName: 'src/config.ts',
+                                startLine: 1,
+                                endLine: 1,
+                                comment: 'OCR found a potential issue here.'
+                            }
+                        ],
+                        filePriorities: []
+                    })
+                }
+            });
+
+            expect(result.success).toBe(true);
+            expect(result.logs.join('\n')).toContain('OCR review engine selected');
+            // The hybrid path should override OCR's own short summary with a narrative one from the legacy engine.
+            expect(result.logs.join('\n')).toContain('Completed narrative summary via the Azure OpenAI hybrid path.');
+            expect(result.logs.join('\n')).not.toContain('Completed summary review from OCR output.');
+        }, 30000);
     });
 
     describe('Integration Tests', () => {

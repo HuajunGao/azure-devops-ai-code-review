@@ -99,6 +99,46 @@ export function buildOcrCommentBadge(comment: Pick<OcrReviewComment, 'category' 
     return '';
 }
 
+// Caps the total findings block fed into a narrative summary prompt — findings are
+// already-posted inline comments, not the primary input, so this must stay well under
+// the full diff's token budget.
+const MAX_FINDINGS_SUMMARY_CHARACTERS = 6000;
+
+// Renders OCR's line comments as a compact, file-grouped digest for a narrative summary
+// prompt (e.g. the legacy Azure OpenAI engine), so the summary can be grounded in what
+// OCR actually found instead of re-deriving it independently from the raw diff.
+export function formatOcrFindingsForSummary(comments: Pick<OcrReviewComment, 'fileName' | 'startLine' | 'endLine' | 'comment' | 'category' | 'severity'>[]): string {
+    if (comments.length === 0) {
+        return '';
+    }
+
+    const byFile = new Map<string, typeof comments>();
+    for (const comment of comments) {
+        const list = byFile.get(comment.fileName) ?? [];
+        list.push(comment);
+        byFile.set(comment.fileName, list);
+    }
+
+    const sections: string[] = [];
+    for (const [fileName, fileComments] of byFile.entries()) {
+        const lines = fileComments.map(comment => {
+            const badge = buildOcrCommentBadge(comment);
+            const location = comment.startLine === comment.endLine
+                ? `Line ${comment.startLine}`
+                : `Lines ${comment.startLine}-${comment.endLine}`;
+            const normalizedComment = comment.comment.replace(/\s+/g, ' ').trim();
+            return `- ${badge ? `${badge} ` : ''}${location}: ${normalizedComment}`;
+        });
+        sections.push(`### ${fileName}\n${lines.join('\n')}`);
+    }
+
+    let combined = sections.join('\n\n');
+    if (combined.length > MAX_FINDINGS_SUMMARY_CHARACTERS) {
+        combined = `${combined.slice(0, MAX_FINDINGS_SUMMARY_CHARACTERS).trimEnd()}\n... (truncated; ${comments.length} total findings)`;
+    }
+    return combined;
+}
+
 function normalizeRepoPath(filePath: string): string {
     return filePath
         .replace(/\\/g, '/')

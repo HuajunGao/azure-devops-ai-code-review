@@ -143,6 +143,18 @@
             "helpMarkDown": "Maximum number of inline comments to post per file when the review engine is `ocr`. Set to `0` to remove the cap and post every comment OCR produces."
         },
         {
+            "name": "ocrSummaryEngine",
+            "type": "pickList",
+            "label": "OCR summary engine",
+            "defaultValue": "ocr",
+            "required": false,
+            "options": {
+                "ocr": "OCR - post OCR's own short run summary (file/comment/token counts)",
+                "azureOpenAI": "Azure OpenAI - generate a fuller narrative summary, and enable follow-up review of prior AI comment threads"
+            },
+            "helpMarkDown": "Only applies when Review Engine is `ocr`. `azureOpenAI` reuses the legacy Azure OpenAI prompt flow to write a narrative PR summary informed by OCR's line-level findings and the PR's own title/description, and also enables `Enable Follow-up Review` (below) to run under the OCR engine — resolving/replying to prior AI comment threads whose issues the latest push appears to have fixed. Costs one or more additional Azure OpenAI calls per run and requires the Azure OpenAI inputs below to be set even though the review engine is `ocr`."
+        },
+        {
             "name": "repoContextMaxTokens",
             "type": "string",
             "label": "Repository Context Token Budget",
