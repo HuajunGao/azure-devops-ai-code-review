@@ -904,6 +904,13 @@ Rules:
         - If an existing thread is still relevant but the latest change warrants refined guidance, return that guidance in newComments and include the existing threadId so it can be posted as a reply on the same thread.
         - If there are genuinely NEW problems not covered by existing threads, return them as newComments with precise line ranges and omit threadId.
 
+        Acceptance policy: once the original material risk a thread flagged has been adequately
+        addressed, and the fix does not introduce another independently material issue, accept
+        the fix -- acknowledge and resolve it, and do not keep raising further comments in that
+        area. A newComments entry without a threadId must be an issue at least as material as
+        the kind of thing that gets flagged in the first place, not a nitpick found while the
+        file happened to be open for review again.
+
         ${this.baseReviewCriteria}
 
         ${this.diffFormatDescription}

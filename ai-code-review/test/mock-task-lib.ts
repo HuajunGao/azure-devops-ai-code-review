@@ -59,6 +59,8 @@ originalModule.getInput = function (name: string, required?: boolean) {
         reviewEngine: process.env['TEST_REVIEW_ENGINE'] || 'azureOpenAI',
         ocrCommand: process.env['TEST_OCR_COMMAND'] || 'ocr',
         ocrSummaryEngine: process.env['TEST_OCR_SUMMARY_ENGINE'] || 'ocr',
+        ocrFollowUpMinSeverity: process.env['TEST_OCR_FOLLOW_UP_MIN_SEVERITY'] || 'high',
+        ocrFollowUpIncrementalDiff: process.env['TEST_OCR_FOLLOW_UP_INCREMENTAL_DIFF'] || 'true',
         repoContextMaxTokens: process.env['TEST_REPO_CONTEXT_MAX_TOKENS'] || '6000',
         fileContextLines: process.env['TEST_FILE_CONTEXT_LINES'] || '80',
         promptTokensPricePerMillionTokens: process.env['PROMPT_TOKENS_PRICE'] || '0',
@@ -94,7 +96,8 @@ originalModule.getBoolInput = function (name: string, required?: boolean) {
         enableLineByLineReview: true,
         enableFollowUpReview: true,
         addCostToComments: false,
-        includeRepoContext: true
+        includeRepoContext: true,
+        ocrFollowUpIncrementalDiff: (process.env['TEST_OCR_FOLLOW_UP_INCREMENTAL_DIFF'] || 'true') === 'true'
     };
 
     const result = mapping[name] ?? false;

@@ -143,6 +143,28 @@
             "helpMarkDown": "Maximum number of inline comments to post per file when the review engine is `ocr`. Set to `0` to remove the cap and post every comment OCR produces."
         },
         {
+            "name": "ocrFollowUpMinSeverity",
+            "type": "pickList",
+            "label": "Follow-up acceptance threshold",
+            "defaultValue": "high",
+            "required": false,
+            "options": {
+                "critical": "critical - only an independently material issue at least this severe keeps a file's follow-up comments open",
+                "high": "high - default; medium/low nitpicks are dropped once a file already had prior AI feedback",
+                "medium": "medium - only low-severity nitpicks are dropped",
+                "none": "none - disable the acceptance policy; post every OCR finding regardless of severity"
+            },
+            "helpMarkDown": "On a follow-up push to a file that already had prior AI feedback, only findings at or above this severity are still posted -- once the originally flagged risk is presumed addressed (it no longer overlaps an active thread), lower-severity findings are treated as not independently material and are dropped instead of accumulating indefinitely. Set to `none` to restore the old behavior of posting every finding OCR produces."
+        },
+        {
+            "name": "ocrFollowUpIncrementalDiff",
+            "type": "boolean",
+            "label": "Scope follow-up OCR review to the incremental diff",
+            "defaultValue": true,
+            "required": false,
+            "helpMarkDown": "When enabled (default) and operating in follow-up mode, OCR reviews only the diff since the previous PR iteration instead of the full cumulative diff against the target branch. This stops OCR from re-reading unchanged code on every push and surfacing findings on lines nobody just touched. Falls back to the full diff automatically if the previous iteration's commit isn't resolvable in the checkout (e.g. shallow fetch, force-push)."
+        },
+        {
             "name": "ocrSummaryEngine",
             "type": "pickList",
             "label": "OCR summary engine",

@@ -561,4 +561,22 @@ export class Repository {
 
         return `origin/${targetBranchName}`; // Return the fully qualified target branch name
     }
+
+    /**
+     * Checks whether a commit is resolvable in the local clone. Used before diffing against
+     * an arbitrary historical commit (e.g. a prior PR iteration's tip) so callers can fall
+     * back safely when the pipeline's checkout doesn't have that object (shallow fetch,
+     * force-pushed branch, etc.) instead of failing the whole review.
+     */
+    public async CommitExists(commitId: string | undefined | null): Promise<boolean> {
+        if (!commitId) {
+            return false;
+        }
+        try {
+            await this._repository.raw(['cat-file', '-e', `${commitId}^{commit}`]);
+            return true;
+        } catch {
+            return false;
+        }
+    }
 }

@@ -36,6 +36,14 @@ interface RunOcrReviewOptions {
     promptTokensPricePerMillionTokens: number;
     completionTokensPricePerMillionTokens: number;
     legacySummary?: RunOcrReviewLegacySummaryOptions;
+    // FOLLOW-UP acceptance policy: once a file already has prior (unresolved-until-now) AI
+    // feedback, a follow-up push that adequately addresses it shouldn't keep accumulating
+    // low-stakes nitpicks — only findings at or above this severity are still posted for
+    // those files. Undefined/mode==='first' means no floor is applied.
+    mode: 'first' | 'followup';
+    filesWithPriorFeedback?: Set<string>;
+    followUpMinSeverityRank?: number;
+    followUpMinSeverityLabel?: string;
 }
 
 export class Main {
@@ -196,6 +204,77 @@ export class Main {
         }
 
         return rangesByFile;
+    }
+
+    // Recomputed fresh from current thread state every run rather than accumulated, so it
+    // can never double-count or drift out of sync with manual thread edits. A finding only
+    // counts as "adopted" once our own follow-up review left its confirmation marker
+    // (kind 'followup-reply') on the thread -- never merely because a human resolved/closed
+    // it without us verifying an actual code fix.
+    private static computeAdoptionStats(threads: any[], buildServiceName: string): { adopted: number; wontFix: number; pending: number; total: number } {
+        let adopted = 0;
+        let wontFix = 0;
+        let pending = 0;
+
+        for (const thread of threads) {
+            if (!thread?.threadContext?.filePath) {
+                continue;
+            }
+
+            const comments = Array.isArray(thread?.comments) ? thread.comments : [];
+            const botComments = comments.filter((comment: any) => comment?.author?.displayName === buildServiceName && typeof comment?.content === 'string');
+            if (botComments.length === 0) {
+                continue;
+            }
+
+            const botMetadata: ({ kind?: string } | null)[] = botComments.map((comment: any) => Main.extractAiReviewMetadata(comment.content));
+            const isFinding = botMetadata.some((metadata: { kind?: string } | null) => metadata?.kind === 'line' || metadata?.kind === 'followup-new');
+            if (!isFinding) {
+                continue;
+            }
+
+            const confirmedFixed = botMetadata.some((metadata: { kind?: string } | null) => metadata?.kind === 'followup-reply');
+            const status = thread?.status;
+            const isWontFix = status === 3 || (typeof status === 'string' && status.toLowerCase() === 'wontfix');
+
+            if (confirmedFixed) {
+                adopted++;
+            } else if (isWontFix) {
+                wontFix++;
+            } else {
+                pending++;
+            }
+        }
+
+        return { adopted, wontFix, pending, total: adopted + wontFix + pending };
+    }
+
+    private static formatAdoptionStats(stats: { adopted: number; wontFix: number; pending: number; total: number }): string {
+        if (stats.total === 0) {
+            return '';
+        }
+
+        const adoptionRate = Math.round((stats.adopted / stats.total) * 100);
+        return [
+            '### 📊 Review adoption',
+            `- ✅ Adopted (confirmed fixed by follow-up review): ${stats.adopted}`,
+            `- 🚫 Won't fix: ${stats.wontFix}`,
+            `- ⏳ Not yet adopted: ${stats.pending}`,
+            `- Adoption rate: ${adoptionRate}% of ${stats.total} flagged issue${stats.total === 1 ? '' : 's'}`
+        ].join('\n');
+    }
+
+    // Emits the same adoption tally two ways so downstream consumers can pick whichever fits:
+    // a log line for quick debugging/grepping, and a pipeline output variable so a later step
+    // in the *same job* (e.g. a Confluence/Wiki push step) can read it without log-scraping.
+    private static emitAdoptionMetrics(stats: { adopted: number; wontFix: number; pending: number; total: number }): void {
+        if (stats.total === 0) {
+            return;
+        }
+
+        const payload = JSON.stringify(stats);
+        console.info(`AI-REVIEW-ADOPTION-METRICS: ${payload}`);
+        tl.setVariable('aiReviewAdoptionMetrics', payload, false, true);
     }
 
     private static overlapsExistingRange(startLine: number, endLine: number, ranges: { startLine: number; endLine: number }[], padding: number = 1): boolean {
@@ -374,11 +453,22 @@ export class Main {
             await this._pullRequest.ResolveThread(ack.threadId, 2);
         }
 
-        // Resolve any additional threads flagged as resolved (without acknowledgement text)
+        // Resolve any additional threads flagged as resolved (without acknowledgement text).
+        // Still leave a minimal bot marker reply so adoption tracking can attribute this
+        // resolution to our own follow-up confirmation rather than a human's manual resolve.
         const ackedThreadIds = new Set(acknowledgements.map(a => a.threadId));
         for (const resolvedId of resolvedThreadIds) {
             if (ackedThreadIds.has(resolvedId)) continue;
             console.info(`FOLLOW-UP: Resolving thread ${resolvedId} (no acknowledgement message).`);
+            const thread = eligibleThreads.find((t: any) => t.id === resolvedId);
+            const parentId = Array.isArray(thread?.comments) && thread.comments.length > 0
+                ? thread.comments[thread.comments.length - 1].id
+                : undefined;
+            await this._pullRequest.ReplyToThread(resolvedId, 'Looks resolved based on the latest changes.', parentId, {
+                model: modelUsed,
+                extensionVersion,
+                kind: 'followup-reply'
+            });
             await this._pullRequest.ResolveThread(resolvedId, 2);
         }
 
@@ -400,11 +490,21 @@ export class Main {
         const {
             baseRef, headRef, sourceRepoPath, filesToReview, reviewContext, additionalPrompts,
             ocrCommand, modelUsed, extensionVersion, addCostToComments, maxCommentsPerFile,
-            promptTokensPricePerMillionTokens, completionTokensPricePerMillionTokens, legacySummary
+            promptTokensPricePerMillionTokens, completionTokensPricePerMillionTokens, legacySummary,
+            mode, filesWithPriorFeedback, followUpMinSeverityRank, followUpMinSeverityLabel
         } = options;
 
         const allowedFiles = new Set(filesToReview.map(fileName => Main.normalizeCommentPath(fileName)));
-        const ocrBackground = [reviewContext, additionalPrompts.trim()].filter(part => part.trim().length > 0).join('\n\n');
+        // FOLLOW-UP acceptance policy, told to OCR itself: a push that adequately addresses
+        // previously-flagged feedback shouldn't trigger an open-ended new hunt over the same
+        // area. This is advisory (OCR still decides what to report) -- the hard backstop is
+        // the severity-rank filter applied to dedupedComments below.
+        const followUpAcceptancePolicy = mode === 'followup'
+            ? 'FOLLOW-UP REVIEW POLICY: This diff is a follow-up push, likely addressing feedback from a prior review pass. Once the original material risk that was flagged has been adequately addressed, and the fix does not introduce another independently material issue, accept the fix and do not raise further comments on that area -- do not restate the original concern, and do not add new low-stakes nitpicks nearby just because the file is open for review again.'
+            : null;
+        const ocrBackground = [reviewContext, additionalPrompts.trim(), followUpAcceptancePolicy]
+            .filter((part): part is string => !!part && part.trim().length > 0)
+            .join('\n\n');
 
         console.info(`OCR review engine selected. Running "${ocrCommand} review --from ${baseRef} --to ${headRef} --format json --audience agent".`);
         if (ocrBackground.trim().length > 0) {
@@ -436,6 +536,14 @@ export class Main {
         const threads = await this._pullRequest.GetThreads();
         const buildServiceName = getBuildServiceName();
 
+        // Adoption tracking piggybacks on follow-up review's own resolution signal, so it's
+        // only meaningful (and only computed) when the hybrid summary engine is enabled --
+        // plain OCR mode never runs follow-up review and would otherwise show a permanent 0%.
+        const adoptionStats = legacySummary ? Main.computeAdoptionStats(threads, buildServiceName) : null;
+        if (adoptionStats) {
+            Main.emitAdoptionMetrics(adoptionStats);
+        }
+
         const activeRangesByFile = Main.collectActiveLineCommentRangesByFile(threads, buildServiceName);
         let skippedAsDuplicate = 0;
         const dedupedComments = filteredComments.filter(comment => {
@@ -454,6 +562,31 @@ export class Main {
             console.info(`OCR: Skipped ${skippedAsDuplicate} comment(s) overlapping existing active review threads (avoiding duplicate feedback).`);
         }
 
+        // FOLLOW-UP acceptance policy (deterministic backstop): for a file that already had
+        // prior AI feedback, don't let this push accumulate below-threshold nitpicks once the
+        // original material risk is presumed addressed (it no longer overlaps an active
+        // thread -- see the dedup filter above, which already removed still-open matches).
+        // A finding at or above followUpMinSeverityRank is treated as an independently
+        // material issue introduced by the fix and still gets posted.
+        let acceptedComments = dedupedComments;
+        if (mode === 'followup' && filesWithPriorFeedback && filesWithPriorFeedback.size > 0 && followUpMinSeverityRank !== undefined) {
+            let skippedBelowFloor = 0;
+            acceptedComments = dedupedComments.filter(comment => {
+                const normalizedFileName = Main.normalizeCommentPath(comment.fileName);
+                if (!filesWithPriorFeedback.has(normalizedFileName)) {
+                    return true;
+                }
+                if (ocrSeverityRank(comment.severity) >= followUpMinSeverityRank) {
+                    return true;
+                }
+                skippedBelowFloor++;
+                return false;
+            });
+            if (skippedBelowFloor > 0) {
+                console.info(`OCR: Skipped ${skippedBelowFloor} comment(s) below the follow-up acceptance threshold (${followUpMinSeverityLabel ?? followUpMinSeverityRank}) on file(s) with prior AI feedback -- treating the original flagged risk as adequately addressed.`);
+            }
+        }
+
         if (reviewResult.status && reviewResult.status !== 'success') {
             console.warn(`OCR reported status "${reviewResult.status}" with ${reviewResult.warnings.length} warning(s).`);
             for (const warning of reviewResult.warnings) {
@@ -470,7 +603,7 @@ export class Main {
         let legacySummaryCompletionTokens = 0;
 
         if (legacySummary) {
-            const findingsText = formatOcrFindingsForSummary(dedupedComments as OcrReviewComment[]);
+            const findingsText = formatOcrFindingsForSummary(acceptedComments as OcrReviewComment[]);
             const contextParts = [
                 reviewContext,
                 (legacySummary.pullRequestTitle || legacySummary.pullRequestDescription)
@@ -540,6 +673,10 @@ export class Main {
                 }
             }
 
+            if (adoptionStats && adoptionStats.total > 0) {
+                summaryComment += `\n\n${Main.formatAdoptionStats(adoptionStats)}`;
+            }
+
             console.info(legacyNarrativeUsed ? 'Completed narrative summary via the Azure OpenAI hybrid path.' : 'Completed summary review from OCR output.');
             const existingSummary = Main.findLatestSummaryComment(threads, buildServiceName);
             if (existingSummary) {
@@ -558,9 +695,9 @@ export class Main {
             }
         }
 
-        if (dedupedComments.length > 0) {
-            const commentsByFile = new Map<string, typeof dedupedComments>();
-            for (const comment of dedupedComments) {
+        if (acceptedComments.length > 0) {
+            const commentsByFile = new Map<string, typeof acceptedComments>();
+            for (const comment of acceptedComments) {
                 const normalizedFileName = Main.normalizeCommentPath(comment.fileName);
                 const current = commentsByFile.get(normalizedFileName) ?? [];
                 current.push(comment);
@@ -630,6 +767,18 @@ export class Main {
             .filter(Boolean);
         const ocrCommand = (tl.getInput('ocrCommand', false) || 'ocr').trim() || 'ocr';
         const ocrMaxCommentsPerFile = parseNonNegativeIntInput('ocrMaxCommentsPerFile', 2); // 0 = no cap
+        // FOLLOW-UP acceptance policy: once a file already has prior AI feedback, a follow-up
+        // push that adequately addresses it shouldn't keep accumulating below-threshold
+        // nitpicks. 'none' restores the old behavior of posting every OCR finding regardless.
+        const ocrFollowUpMinSeverityInput = (tl.getInput('ocrFollowUpMinSeverity', false) || 'high').trim().toLowerCase();
+        const ocrFollowUpMinSeverityRank = ocrFollowUpMinSeverityInput === 'none' ? undefined : ocrSeverityRank(ocrFollowUpMinSeverityInput);
+        // Scopes OCR's own diff to the incremental change since the previous iteration when in
+        // FOLLOW-UP mode, instead of re-reviewing the full cumulative PR diff every push. Set to
+        // false to restore the old always-full-diff behavior.
+        const _ocrFollowUpIncrementalDiffInput = tl.getInput('ocrFollowUpIncrementalDiff', false);
+        const ocrFollowUpIncrementalDiff: boolean = _ocrFollowUpIncrementalDiffInput !== undefined
+            ? tl.getBoolInput('ocrFollowUpIncrementalDiff', false)
+            : true;
         const sourceRepoPath = tl.getInput('sourceRepoPath', false) ?? '.';
         const includeRepoContextRaw = tl.getInput('includeRepoContext', false);
         const includeRepoContext = includeRepoContextRaw === undefined || includeRepoContextRaw === ''
@@ -720,8 +869,10 @@ export class Main {
         let mode: 'first' | 'followup' = 'first';
         let latestIterationId: number | null = null;
         let previousIterationId: number | null = null;
+        let previousIterationSourceCommit: string | null = null;
         let changedPaths: Set<string> | null = null;
         let previousSummaryContent: string | null = null;
+        let filesWithPriorFeedback: Set<string> = new Set();
         try {
             const iterations = await this._pullRequest.getIterations();
             const count = iterations?.value?.length || 0;
@@ -730,6 +881,7 @@ export class Main {
                 const sorted = [...iterations.value].sort((a: any, b: any) => b.id - a.id);
                 latestIterationId = sorted[0].id;
                 previousIterationId = sorted[1].id;
+                previousIterationSourceCommit = sorted[1]?.sourceRefCommit?.commitId ?? null;
                 mode = 'followup';
                 console.info(`Operating in FOLLOW-UP mode (latest=${latestIterationId}, previous=${previousIterationId})`);
 
@@ -776,6 +928,9 @@ export class Main {
                         console.info(`Captured previous AI summary from metadata-tagged general thread.`);
                     }
                     console.info(`Collected previous AI threads for ${previousAiThreadsByFile.size} files.`);
+                    filesWithPriorFeedback = new Set(
+                        Array.from(previousAiThreadsByFile.keys()).map(fileName => Main.normalizeCommentPath(fileName))
+                    );
                 }
             } else {
                 mode = 'first';
@@ -853,6 +1008,24 @@ export class Main {
                 await this._pullRequest.DeleteComments();
             }
 
+            // FOLLOW-UP: scope OCR's own review to the incremental diff since the previous
+            // iteration rather than the full cumulative PR diff. Without this, OCR re-reads
+            // every unchanged line in a touched file on every push and -- being an LLM, not an
+            // exhaustive/deterministic linter -- can surface "new" findings on code nobody just
+            // touched, purely as an artifact of re-running. Falls back to the full diff against
+            // the target branch if the previous iteration's commit isn't resolvable locally
+            // (shallow fetch, force-push) or the feature is disabled.
+            let ocrBaseRef = `origin/${targetBranchName}`;
+            if (mode === 'followup' && ocrFollowUpIncrementalDiff && previousIterationSourceCommit) {
+                const previousCommitAvailable = await this._repository.CommitExists(previousIterationSourceCommit);
+                if (previousCommitAvailable) {
+                    ocrBaseRef = previousIterationSourceCommit;
+                    console.info(`FOLLOW-UP: Scoping OCR review to the incremental diff since the previous iteration (${previousIterationSourceCommit}) instead of the full PR diff against ${targetBranchName}.`);
+                } else {
+                    console.warn(`FOLLOW-UP: Previous iteration commit ${previousIterationSourceCommit} is not resolvable in this checkout; falling back to a full-PR OCR diff against ${targetBranchName}.`);
+                }
+            }
+
             let legacySummaryOptions: RunOcrReviewLegacySummaryOptions | undefined;
             if (useLegacySummaryForOcr && legacyChatCompletion) {
                 const prInfo = await this._pullRequest.GetPullRequestInfo();
@@ -917,7 +1090,7 @@ export class Main {
             }
 
             await this.runOcrReview({
-                baseRef: `origin/${targetBranchName}`,
+                baseRef: ocrBaseRef,
                 headRef: 'HEAD',
                 sourceRepoPath,
                 filesToReview,
@@ -930,7 +1103,11 @@ export class Main {
                 maxCommentsPerFile: ocrMaxCommentsPerFile,
                 promptTokensPricePerMillionTokens,
                 completionTokensPricePerMillionTokens,
-                legacySummary: legacySummaryOptions
+                legacySummary: legacySummaryOptions,
+                mode,
+                filesWithPriorFeedback,
+                followUpMinSeverityRank: ocrFollowUpMinSeverityRank,
+                followUpMinSeverityLabel: ocrFollowUpMinSeverityInput
             });
             return;
         }
@@ -1172,9 +1349,20 @@ export class Main {
             console.info(`💰 Total Cost              : ${totalCostString} $`);
         }
 
+        // Adoption tracking piggybacks on follow-up review's own resolution signal, so it's
+        // only meaningful (and only computed) when follow-up review is enabled. Threads are
+        // re-fetched here (cache was invalidated by any resolutions above) so this run's own
+        // follow-up outcomes are reflected immediately rather than lagging a run behind.
+        let adoptionStats: { adopted: number; wontFix: number; pending: number; total: number } | null = null;
+        if (enableFollowUpReview) {
+            const threadsForAdoption = await this._pullRequest.GetThreads();
+            adoptionStats = Main.computeAdoptionStats(threadsForAdoption, getBuildServiceName());
+            Main.emitAdoptionMetrics(adoptionStats);
+        }
+
         // Prepare and add the summary comment
         let comment = summaryResult.summary;
-        
+
         // For single files, we don't need to show the smart review summary
         if (enableLineByLineReview && filesToReview.length > 1) {
             const totalFiles = filesToReview.length;
@@ -1198,6 +1386,10 @@ export class Main {
             comment += `\n💵 Output Tokens: ${completionTokensTotal} (${completionTokensCost.toFixed(6)} $)`;
             comment += `\n🤖 _Model used: ${modelUsed}_`;
             comment += `\n✅ _Extension version: ${extensionVersion}_`;
+        }
+
+        if (adoptionStats && adoptionStats.total > 0) {
+            comment += `\n\n${Main.formatAdoptionStats(adoptionStats)}`;
         }
 
         // Add comment for the full diff review
